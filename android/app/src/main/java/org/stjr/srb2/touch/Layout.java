@@ -9,6 +9,11 @@ public abstract class Layout {
     // Every scheme will define its own buttons in the constructor
     public Layout() {}
 
+    public void setGeometryScale(float scale) {
+        if (buttons == null) return;
+        for (Button b : buttons) b.setGeometryScale(scale);
+    }
+
     public void draw(Canvas canvas, Paint paint, Paint pressedPaint, Paint textPaint) {
         if (buttons == null) return;
         for (Button b : buttons) {

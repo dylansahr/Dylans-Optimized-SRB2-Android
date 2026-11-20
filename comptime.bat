@@ -1,7 +1,7 @@
 @echo off
-set BRA=master
+set BRA=android-v5.150
 set REV=5f4ab217
-set GL1=Exact source archive for installed SRB2 revision 5f4ab217
+set GL1=Dylan's Optimized SRB2 V5.150 Android.1
 
 copy nul: /b +"%~1\comptime.c" tmp.$$$ > nul
 move tmp.$$$ "%~1\comptime.c" > nul

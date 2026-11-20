@@ -17,8 +17,8 @@ android {
 
         minSdkVersion 21
         targetSdkVersion 36
-        versionCode 510108
-        versionName "5.108-android.1-${targetTag}"
+        versionCode 510150
+        versionName "5.150-android.1-${targetTag}"
         externalNativeBuild {
             ndkBuild {
 //                arguments "APP_PLATFORM=android-16"

@@ -1,0 +1,7 @@
+Dylan's Optimized SRB2 Build V5.150 Android.1 - separate Android source
+
+Build with JDK 17+, Android SDK platform 36, build tools 35.0.0, and NDK 28.0.12433566 rc1. Set JAVA_HOME and ANDROID_HOME. On Windows run android/build-windows.ps1 -Variant GameFullRelease -Architecture Arm64, or use -Architecture Legacy32 for armeabi-v7a. The helper maps paths containing spaces to a temporary drive. On Linux or macOS, make comptime.sh executable if needed, enter the android directory, and run sh ./gradlew assembleGameFullRelease -PtargetAbi=arm64-v8a (or armeabi-v7a).
+
+Full APKs include the five required game assets. GameNoAssets variants omit the base game data. This source contains the shared V5.150 portal/shield rendering and music fixes while preserving Android's touch controls, guided controller recording, button-size option, and mobile menu. Desktop mouse-only menu sound behavior is not imported into the mobile menu. Windows-specific code remains guarded by _WIN32.
+
+Local SDK paths, build caches, signing keys, generated APKs, and verification reports are excluded from this source package. Release builds use the local Android debug signing configuration; your own signing certificate will differ from the distributed APK and cannot replace that installed app without a matching key. Source code and dependency license notices are included.

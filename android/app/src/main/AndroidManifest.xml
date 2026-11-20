@@ -45,6 +45,13 @@
         android:pageSizeCompat="enabled"
         android:theme="@style/AppTheme" >
 
+        <activity android:name="RestartActivity"
+            android:exported="false"
+            android:process=":restart"
+            android:taskAffinity="org.srb2.optimized.restart"
+            android:excludeFromRecents="true"
+            android:screenOrientation="landscape" />
+
         <activity android:name="SRB2Game"
             android:exported="true"
             android:isGame="true"

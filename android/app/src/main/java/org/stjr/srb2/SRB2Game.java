@@ -1,6 +1,7 @@
 package org.stjr.srb2;
 
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLControllerManager;
 import org.stjr.srb2.touch.MasterControls;
 
 import android.app.Activity;
@@ -11,12 +12,16 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Rect;
+import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.util.Log;
 import android.util.LruCache;
 import android.view.MotionEvent;
+import android.view.InputDevice;
+import android.view.KeyEvent;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -24,6 +29,131 @@ import java.io.IOException;
 import java.io.InputStream;
 
 public class SRB2Game extends SDLActivity {
+	@Override
+	protected String[] getArguments() {
+		String server = getIntent().getStringExtra(RestartActivity.SERVER);
+		if (RestartActivity.validServer(server))
+			return new String[] {"-cleanjoin", "+connect", server};
+		return super.getArguments();
+	}
+
+	// Called by the SDL thread. Do not exit unless Android accepted the helper.
+	public boolean prepareCleanRestart(String server) {
+		if (!RestartActivity.validServer(server)) return false;
+		final java.util.concurrent.CountDownLatch ready = new java.util.concurrent.CountDownLatch(1);
+		final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
+		runOnUiThread(() -> {
+			try {
+				SDLActivity.mNativeShutdownPending = true;
+				updateHandler.removeCallbacks(updateRunnable);
+				android.content.Intent restart = new android.content.Intent(this, RestartActivity.class);
+				restart.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+				restart.putExtra(RestartActivity.SERVER, server);
+				restart.putExtra("previousPid", android.os.Process.myPid());
+				startActivity(restart);
+				started.set(true);
+			} catch (RuntimeException exception) {
+				SDLActivity.mNativeShutdownPending = false;
+				updateHandler.post(updateRunnable);
+				Log.e("SRB2", "Unable to prepare clean restart", exception);
+			} finally { ready.countDown(); }
+		});
+		try { return ready.await(2, java.util.concurrent.TimeUnit.SECONDS) && started.get(); }
+		catch (InterruptedException exception) { Thread.currentThread().interrupt(); return false; }
+	}
+
+	private InputManager inputManager;
+	private boolean controllerTouchpadPressed;
+	private long lastTouchpadConsoleTime;
+
+	@Override
+	public boolean dispatchTouchEvent(MotionEvent event) {
+		if (SDLActivity.mNativeShutdownPending) return true;
+		if (onControllerPointer(event)) return true;
+		return super.dispatchTouchEvent(event);
+	}
+
+	@Override
+	public boolean onControllerPointer(MotionEvent event) {
+		InputDevice device = event.getDevice();
+		boolean pointer = event.isFromSource(InputDevice.SOURCE_MOUSE)
+				|| event.isFromSource(InputDevice.SOURCE_TOUCHPAD)
+				|| event.isFromSource(InputDevice.SOURCE_MOUSE_RELATIVE);
+		if (!pointer || device == null
+				|| !(SDLControllerManager.isDeviceSDLJoystick(device.getId())
+					|| device.getVendorId() == 0x054c))
+			return false;
+
+		int action = event.getActionMasked();
+		if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_BUTTON_PRESS) {
+			if ((event.getButtonState() & MotionEvent.BUTTON_PRIMARY) != 0)
+				controllerTouchpadPressed = true;
+		} else if (action == MotionEvent.ACTION_CANCEL) {
+			controllerTouchpadPressed = false;
+		} else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_BUTTON_RELEASE) {
+			boolean clicked = controllerTouchpadPressed;
+			controllerTouchpadPressed = false;
+			long now = SystemClock.uptimeMillis();
+			if (clicked && now - lastTouchpadConsoleTime >= 600) {
+				lastTouchpadConsoleTime = now;
+				if (masterTouchClass != null) masterTouchClass.onControllerActivity(device.getId());
+				SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_GRAVE);
+				SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_GRAVE);
+			}
+		}
+		// The touchpad is a console button. Its absolute/relative mouse movement
+		// must never reach either the SDL camera or the phone's touch controls.
+		return true;
+	}
+	private final InputManager.InputDeviceListener controllerListener = new InputManager.InputDeviceListener() {
+		@Override public void onInputDeviceAdded(int deviceId) {}
+		@Override public void onInputDeviceChanged(int deviceId) {
+			if (!SDLControllerManager.isDeviceSDLJoystick(deviceId))
+				onInputDeviceRemoved(deviceId);
+		}
+		@Override public void onInputDeviceRemoved(int deviceId) {
+			if (masterTouchClass != null) masterTouchClass.onControllerRemoved(deviceId);
+		}
+	};
+
+	@Override
+	public boolean dispatchKeyEvent(KeyEvent event) {
+		if (SDLActivity.mNativeShutdownPending) return true;
+		if (masterTouchClass != null && event.getAction() == KeyEvent.ACTION_DOWN
+				&& SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())
+				&& (KeyEvent.isGamepadButton(event.getKeyCode())
+					|| event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
+					|| event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN
+					|| event.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT
+					|| event.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT
+					|| event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER
+					|| event.getKeyCode() == KeyEvent.KEYCODE_BACK))
+			masterTouchClass.onControllerActivity(event.getDeviceId());
+		// SDL still receives every button and axis event unchanged.
+		return super.dispatchKeyEvent(event);
+	}
+
+	@Override
+	public boolean dispatchGenericMotionEvent(MotionEvent event) {
+		if (SDLActivity.mNativeShutdownPending) return true;
+		if (onControllerPointer(event)) return true;
+		if (masterTouchClass != null && event.getActionMasked() == MotionEvent.ACTION_MOVE
+				&& event.isFromSource(InputDevice.SOURCE_JOYSTICK)
+				&& SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())) {
+			InputDevice device = event.getDevice();
+			for (InputDevice.MotionRange range : device.getMotionRanges()) {
+				// Centered sticks and hats count as activity; resting triggers and
+				// small stick drift must not hide the touch controls.
+				if ((range.getSource() & InputDevice.SOURCE_CLASS_JOYSTICK) != 0
+						&& range.getMin() < 0 && range.getMax() > 0
+						&& Math.abs(event.getAxisValue(range.getAxis())) > Math.max(0.2f, range.getFlat())) {
+					masterTouchClass.onControllerActivity(event.getDeviceId());
+					break;
+				}
+			}
+		}
+		return super.dispatchGenericMotionEvent(event);
+	}
 	private static final int BUNDLED_DATA_VERSION = 55202;
 	private static final String[] BUNDLED_DATA_FILES = {
 			"srb2.pk3", "zones.pk3", "characters.pk3", "music.pk3"
@@ -299,12 +429,16 @@ public class SRB2Game extends SDLActivity {
 
 		mLayout.addView(gameBorder);
 		mLayout.addView(masterTouchClass);
+		inputManager = (InputManager)getSystemService(INPUT_SERVICE);
+		if (inputManager != null)
+			inputManager.registerInputDeviceListener(controllerListener, updateHandler);
 
 		updateHandler.post(updateRunnable);
 	}
 
 	@Override
 	protected void onDestroy() {
+		if (inputManager != null) inputManager.unregisterInputDeviceListener(controllerListener);
 		super.onDestroy();
 		updateHandler.removeCallbacks(updateRunnable);
 	}

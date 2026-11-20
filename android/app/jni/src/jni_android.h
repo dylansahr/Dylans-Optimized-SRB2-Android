@@ -27,6 +27,7 @@ void JNI_SetupActivity(void);
 void JNI_SetupDeviceInfo(void);
 void JNI_SetupABIList(void);
 void JNI_SetTouchVisible(boolean visible);
+void JNI_SetTouchButtonSize(INT32 percent);
 boolean JNI_GetTouchVisible(void);
 void JNI_SetTouchLayout(const char *layoutName);
 const char *JNI_GetTouchLayout(void);

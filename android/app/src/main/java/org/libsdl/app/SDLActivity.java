@@ -101,6 +101,9 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
     /** If shared libraries (e.g. SDL or the native application) could not be loaded. */
     public static boolean mBrokenLibraries = true;
+    // Set on the UI thread before a clean restart hands off to another activity.
+    // Lifecycle callbacks must not enter SDL after the game starts destroying it.
+    public static volatile boolean mNativeShutdownPending;
 
     // Main components
     protected static SDLActivity mSingleton;
@@ -410,7 +413,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         super.onWindowFocusChanged(hasFocus);
         Log.v(TAG, "onWindowFocusChanged(): " + hasFocus);
 
-        if (SDLActivity.mBrokenLibraries) {
+        if (SDLActivity.mBrokenLibraries || mNativeShutdownPending) {
            return;
         }
 
@@ -462,6 +465,11 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     protected void onDestroy() {
         Log.v(TAG, "onDestroy()");
 
+        if (mNativeShutdownPending) {
+            super.onDestroy();
+            return;
+        }
+
         if (mHIDDeviceManager != null) {
             HIDDeviceManager.release(mHIDDeviceManager);
             mHIDDeviceManager = null;
@@ -492,6 +500,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
     @Override
     public void onBackPressed() {
+        if (mNativeShutdownPending) return;
         // Check if we want to block the back button in case of mouse right click.
         //
         // If we do, the normal hardware back button will no longer work and people have to use home,
@@ -551,8 +560,15 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         return super.dispatchKeyEvent(event);
     }
 
+    // Applications may handle a controller's pointer without moving the mouse.
+    public boolean onControllerPointer(MotionEvent event) {
+        return false;
+    }
+
     /* Transition to next state */
     public static void handleNativeState() {
+
+        if (mNativeShutdownPending) return;
 
         if (mNextNativeState == mCurrentNativeState) {
             // Already in same state, discard.
@@ -1744,6 +1760,11 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     public void surfaceDestroyed(SurfaceHolder holder) {
         Log.v("SDL", "surfaceDestroyed()");
 
+        if (SDLActivity.mNativeShutdownPending) {
+            mIsSurfaceReady = false;
+            return;
+        }
+
         // Transition to pause, if needed
         SDLActivity.mNextNativeState = SDLActivity.NativeState.PAUSED;
         SDLActivity.handleNativeState();
@@ -1757,6 +1778,8 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     public void surfaceChanged(SurfaceHolder holder,
                                int format, int width, int height) {
         Log.v("SDL", "surfaceChanged()");
+
+        if (SDLActivity.mNativeShutdownPending) return;
 
         if (SDLActivity.mSingleton == null) {
             return;
@@ -2081,6 +2104,8 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     // Captured pointer events for API 26.
     public boolean onCapturedPointerEvent(MotionEvent event)
     {
+        if (SDLActivity.mSingleton != null && SDLActivity.mSingleton.onControllerPointer(event))
+            return true;
         int action = event.getActionMasked();
 
         float x, y;

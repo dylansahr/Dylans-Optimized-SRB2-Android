@@ -20,9 +20,18 @@ public class Joystick extends Button {
     }
 
     @Override
+    public void setGeometryScale(float scale) {
+        super.setGeometryScale(scale);
+        up.setGeometryScale(scale);
+        down.setGeometryScale(scale);
+        left.setGeometryScale(scale);
+        right.setGeometryScale(scale);
+    }
+
+    @Override
     public void draw(Canvas canvas, Paint paint, Paint pressedPaint, Paint textPaint) {
         float[] pos = getXYPosition(canvas.getWidth(), canvas.getHeight());
-        canvas.drawCircle(pos[0], pos[1], spacing + radius, paint);
+        canvas.drawCircle(pos[0], pos[1], (spacing + radius) * geometryScale, paint);
         up.draw(canvas, paint, pressedPaint, textPaint);
         down.draw(canvas, paint, pressedPaint, textPaint);
         left.draw(canvas, paint, pressedPaint, textPaint);
@@ -34,7 +43,7 @@ public class Joystick extends Button {
         double angle = Math.toDegrees(Math.atan2(y - pos[1], x - pos[0]));
         float dist = (float) Math.sqrt(Math.pow(x - pos[0], 2) + Math.pow(y - pos[1], 2));
 
-        boolean deadzone = dist < (spacing / 2f);
+        boolean deadzone = dist < (spacing * geometryScale / 2f);
 
         up.press(!deadzone && angle > (-90 - joystickInputAngle) && angle < (-90 + joystickInputAngle), id);
         down.press(!deadzone && angle > (90 - joystickInputAngle) && angle < (90 + joystickInputAngle), id);
@@ -53,7 +62,7 @@ public class Joystick extends Button {
     @Override
     public boolean isPointInside(float x, float y, int w, int h) {
         float[] pos = getXYPosition(w, h);
-        return Math.sqrt(Math.pow(x - pos[0], 2) + Math.pow(y - pos[1], 2)) <= (spacing + radius);
+        return Math.sqrt(Math.pow(x - pos[0], 2) + Math.pow(y - pos[1], 2)) <= (spacing + radius) * geometryScale;
     }
 
     @Override

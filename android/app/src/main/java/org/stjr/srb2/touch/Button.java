@@ -17,6 +17,7 @@ public class Button {
     public boolean inputDown;
     public int touchId = -1;
     public boolean visible = true;
+    protected float geometryScale = 1f;
     private boolean autoRepeat;
     private static final long AUTO_REPEAT_DELAY_MS = 350;
     private static final long AUTO_REPEAT_INTERVAL_MS = 95;
@@ -49,14 +50,20 @@ public class Button {
     }
 
     public float[] getXYPosition(int width, int height) {
-        return new float[]{ (width * scaleX) + offsetX, (height * scaleY) + offsetY };
+        return new float[]{ (width * scaleX) + offsetX * geometryScale,
+                (height * scaleY) + offsetY * geometryScale };
+    }
+
+    public void setGeometryScale(float scale) {
+        geometryScale = scale;
     }
 
     public boolean isPointInside(float x, float y, int width, int height) {
         float[] pos = getXYPosition(width, height);
         float dx = x - pos[0];
         float dy = y - pos[1];
-        return (dx * dx + dy * dy) <= (radius * radius);
+        float scaledRadius = radius * geometryScale;
+        return (dx * dx + dy * dy) <= (scaledRadius * scaledRadius);
     }
 
     public void press(boolean activate, int id) {
@@ -110,7 +117,7 @@ public class Button {
         if (!visible) return;
 
         float[] pos = getXYPosition(canvas.getWidth(), canvas.getHeight());
-        canvas.drawCircle(pos[0], pos[1], radius, inputDown ? pressedPaint : paint);
+        canvas.drawCircle(pos[0], pos[1], radius * geometryScale, inputDown ? pressedPaint : paint);
         float textY = pos[1] - ((textPaint.descent() + textPaint.ascent()) / 2);
         canvas.drawText(name, pos[0], textY, textPaint);
     }

@@ -18,8 +18,8 @@ public class ButtonRectangle extends Button {
     }
     public float[] getXYDimensions(int screenWidth, int screenHeight) {
         return new float[]{
-                screenWidth * widthScaleX + widthOffsetX,
-                screenHeight * heightScaleY + heightOffsetY
+                screenWidth * widthScaleX + widthOffsetX * geometryScale,
+                screenHeight * heightScaleY + heightOffsetY * geometryScale
         };
     }
 

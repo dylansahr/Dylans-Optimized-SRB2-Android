@@ -26,6 +26,9 @@ public class MasterControls extends View {
     private int cameraId = -1;
     private float cameraX = 0;
     private float cameraY = 0;
+    private int buttonSize = 100;
+    private float geometryScale = 1f;
+    private int activeControllerId = -1;
 
     public MasterControls(Context context, String layoutName) {
         super(context);
@@ -70,7 +73,55 @@ public class MasterControls extends View {
 
     // Used in C
     public void setControlsVisible(final boolean visible) {
-        post(() -> setVisibility(visible ? VISIBLE : GONE));
+        post(() -> {
+            if (!visible) releaseTouches();
+            setVisibility(visible ? VISIBLE : GONE);
+        });
+    }
+
+    // Called from native settings. Scale by the actual view, independently of
+    // Android display density and the game's internal rendering resolution.
+    public void setButtonSize(final int percent) {
+        post(() -> {
+            buttonSize = Math.max(50, Math.min(150, percent));
+            updateGeometryScale();
+        });
+    }
+
+    private void updateGeometryScale() {
+        if (getWidth() <= 0 || getHeight() <= 0) return;
+        float scale = Math.min(getWidth(), getHeight()) / 720f * buttonSize / 100f;
+        if (scale != geometryScale) {
+            releaseTouches();
+            geometryScale = scale;
+        }
+        if (currentLayout != null) currentLayout.setGeometryScale(geometryScale);
+        paint.setStrokeWidth(5f * geometryScale);
+        pressedPaint.setStrokeWidth(5f * geometryScale);
+        textPaint.setTextSize(30f * geometryScale);
+        invalidate();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        updateGeometryScale();
+    }
+
+    // Keep the view available while its artwork is hidden so the first touch
+    // restores the controls and can immediately operate them.
+    public void onControllerActivity(int deviceId) {
+        if (activeControllerId == deviceId) return;
+        releaseTouches();
+        activeControllerId = deviceId;
+        invalidate();
+    }
+
+    public void onControllerRemoved(int deviceId) {
+        if (activeControllerId == deviceId) {
+            activeControllerId = -1;
+            invalidate();
+        }
     }
 
     // Used in C
@@ -85,6 +136,13 @@ public class MasterControls extends View {
 
     // Used in C and initalizing
     public void setLayout(Layout layout) {
+        releaseTouches();
+        this.currentLayout = layout;
+        layout.setGeometryScale(geometryScale);
+        invalidate();
+    }
+
+    private void releaseTouches() {
         if (currentLayout != null) {
             suppressedPointerIDs.addAll(currentPressedIDs.keySet());
             currentLayout.releaseAll(); // Clean up keys before swapping
@@ -93,10 +151,8 @@ public class MasterControls extends View {
             org.stjr.srb2.SRB2Game.nativeOnTouchUp(cameraId, cameraX, cameraY);
             suppressedPointerIDs.add(cameraId);
         }
-        this.currentLayout = layout;
         currentPressedIDs.clear();
         cameraId = -1;
-        invalidate();
     }
 
     // What happens on touch?
@@ -105,14 +161,16 @@ public class MasterControls extends View {
         if (currentLayout == null) return false;
 
         int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            activeControllerId = -1;
+            suppressedPointerIDs.clear();
+        }
         int width = getWidth();
         int height = getHeight();
 
         if (action == MotionEvent.ACTION_CANCEL) {
-            currentLayout.releaseAll();
-            currentPressedIDs.clear();
+            releaseTouches();
             suppressedPointerIDs.clear();
-            cameraId = -1;
         } else if (action == MotionEvent.ACTION_MOVE) {
             for (int i = 0; i < event.getPointerCount(); i++) {
                 float x = event.getX(i);
@@ -178,106 +236,7 @@ public class MasterControls extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (currentLayout == null) return;
+        if (currentLayout == null || activeControllerId != -1) return;
         currentLayout.draw(canvas, paint, pressedPaint, textPaint);
     }
 }
-
-//public class TouchControls extends View {
-//    private final Paint paint, pressedPaint, textPaint;
-//
-//    // general variables
-//    private final TouchButton[] buttons = {
-//            // First, we will create a joystick so the player can move.
-//            // Although the joystick isn't a REAL one (All the buttons on it are keys!), it is still essential to offer good move to your player.
-//            // It even acts like a D-Pad if you wanna treat it like that!
-//            // Button positions are done in such a weird way to intuitively design them based on any resolution without resetting their positions based on width changes.
-//
-//            new TouchJoystick(
-//                    0f, // The X scale across the screen. 0 is left, 1 is right, 0.5 is middle.
-//                    1f, // The Y scale across the screen. 0 is up, 1 is down, 0.5 is middle.
-//                    finalJoystickRadius, // The X offset for the button. This has pixel positioning, so use absolute positions!
-//                    -finalJoystickRadius, // The Y offset for the button. This has pixel positioning, so use absolute positions!
-//                    finalJoystickRadius - finalJoystickSpacing, // The radius of the joystick. The reason why I used radius - spacing here is cause the spacing extends the radius of it.
-//                    finalJoystickSpacing, // The radius of the spacing of the buttons for the joystick.
-//                    KeyEvent.KEYCODE_DPAD_LEFT, // The keycode for the left button.
-//                    KeyEvent.KEYCODE_DPAD_DOWN, // The keycode for the down button.
-//                    KeyEvent.KEYCODE_DPAD_UP, // The keycode for the up button.
-//                    KeyEvent.KEYCODE_DPAD_RIGHT // The keycode for the right button.
-//            ),
-//
-//            // Finally, a simple button.
-//            new TouchRectButton(
-//                    1f, // The X scale across the screen. 0 is left, 1 is right, 0.5 is middle.
-//                    1f, // The Y scale across the screen. 0 is up, 1 is down, 0.5 is middle.
-//                    -finalOffset, // The X offset for the button. This has pixel positioning, so use absolute positions!
-//                    -finalOffset, // The Y offset for the button. This has pixel positioning, so use absolute positions!
-//                    0,
-//                    0,
-//                    finalRadius, // The radius of the button.
-//                    finalRadius, // The radius of the button.
-//                    "Jump", // The text of the button. This displays on screen, but has no other use.
-//                    KeyEvent.KEYCODE_SPACE // The keycode this button uses once pressed.
-//            )
-//    };
-//    private MotionEvent event;
-//
-//    public TouchControls(Context context) {
-//        super(context);
-//
-//    }
-//
-//    @Override
-//    public boolean onTouchEvent(MotionEvent event) {
-//        int action = event.getActionMasked();
-//        int width = getWidth();
-//        int height = getHeight();
-//
-//        // For MOVE events, we MUST loop because actionIndex is unreliable/hardcoded to 0 by Android
-//        if (action == MotionEvent.ACTION_MOVE) {
-//            for (int i = 0; i < event.getPointerCount(); i++) {
-//                float x = event.getX(i);
-//                float y = event.getY(i);
-//                int id = event.getPointerId(i);
-//
-//                for (TouchButton b : buttons) {
-//                    // Only process the move if this button is currently tracking THIS specific ID
-//                    // OR if the button is not pressed, and we want to check for a 'slide-in'
-//                    if (b.touchId == id || (!b.inputDown)) {
-//                        b.handleTouch(action, x, y, id, width, height);
-//                    }
-//                }
-//            }
-//        } else {
-//            // For DOWN, UP, POINTER_DOWN, POINTER_UP, actionIndex IS accurate.
-//            int actionIndex = event.getActionIndex();
-//            float x = event.getX(actionIndex);
-//            float y = event.getY(actionIndex);
-//            int id = event.getPointerId(actionIndex);
-//
-//            for (TouchButton b : buttons) {
-//                b.handleTouch(action, x, y, id, width, height);
-//            }
-//
-//            Log.d("TouchControls", "Event: " + action + " ID: " + id + " X: " + x);
-//        }
-//
-//        invalidate();
-//        return true;
-//    }
-//
-//    @Override
-//    protected void onDraw(Canvas canvas) {
-//        for (TouchButton b : buttons) b.draw(canvas, paint, pressedPaint, textPaint);
-//    }
-//
-//    public void setControlsVisible(final boolean visible) {
-//        // Since this touches the UI, it's best to ensure it runs on the UI thread
-//        post(new Runnable() {
-//            @Override
-//            public void run() {
-//                setVisibility(visible ? VISIBLE : GONE);
-//            }
-//        });
-//    }
-//}

@@ -30,9 +30,17 @@ if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME 'bin\java.
 }
 
 if (-not $env:ANDROID_HOME) {
-    $defaultAndroidSdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
-    if (Test-Path $defaultAndroidSdk) {
-        $env:ANDROID_HOME = $defaultAndroidSdk
+    $sdkCandidates = @(
+        $env:ANDROID_SDK_ROOT,
+        (Join-Path $env:LOCALAPPDATA 'Android\Sdk')
+    )
+    $sdkCandidates += Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'Packages') -Directory -Filter 'OpenAI.*' -ErrorAction SilentlyContinue |
+        ForEach-Object { Join-Path $_.FullName 'LocalCache\Local\Android\Sdk' }
+    foreach ($candidate in $sdkCandidates) {
+        if ($candidate -and (Test-Path -LiteralPath (Join-Path $candidate 'platforms'))) {
+            $env:ANDROID_HOME = $candidate
+            break
+        }
     }
 }
 

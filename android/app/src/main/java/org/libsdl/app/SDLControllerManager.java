@@ -100,6 +100,12 @@ public class SDLControllerManager
         if ((device == null) || (deviceId < 0)) {
             return false;
         }
+        // Some Samsung fingerprint readers advertise GAMEPAD/JOYSTICK with
+        // a single Z axis. They cannot control the game, but would occupy
+        // player one's controller slot before a real controller is connected.
+        if ("uinput-fpc".equals(device.getName())) {
+            return false;
+        }
         int sources = device.getSources();
 
         /* This is called for every button press, so let's not spam the logs */
