@@ -2438,7 +2438,7 @@ void F_StartTitleScreen(void)
 
 	if (gamestate != GS_TITLESCREEN && gamestate != GS_WAITINGPLAYERS)
 	{
-		ttuser_count = 0; // note: you cannot mix bool with int when setting these values, lines which set booleans use true/false here
+		ttuser_count = 0;
 		ttloaded[0] = ttloaded[1] = ttloaded[2] = ttloaded[3] = ttloaded[4] = ttloaded[5] = false;
 		testttscale = activettscale = sonic_idle_start = tails_idle_start = knux_idle_start = sonic_idle_end = tails_idle_end = knux_idle_end = 0;
 		sonic_blink = sonic_blink_twice = tails_blink = tails_blink_twice = knux_blink  = knux_blink_twice = false;
@@ -2518,13 +2518,13 @@ void F_StartTitleScreen(void)
 
 	G_SetGamestate(GS_TITLESCREEN);
 
-	/* G_DoLoadLevel resets interpolation while the title map is still being
-	 * assembled, before the title camera above is placed at its final start.
-	 * Loading a replacement title map from a late addfile can render one frame
-	 * against the previous title view as a result, which looks like the skybox
-	 * briefly snapping to an unrelated angle. Invalidate the completed camera
-	 * history here as well, after the final position and any menu enter executor
-	 * have both run. */
+
+
+
+
+
+
+
 	if (titlemapinaction)
 		R_ResetViewInterpolation(0);
 
@@ -4785,8 +4785,8 @@ void F_WaitingPlayersTicker(void)
 
 	finalecount++;
 
-	// dumb hack, only start the music on the 1st tick so if you instantly go into the map you aren't hearing a tic of music
-	if (finalecount == 2)
+	// The waiting music is for guests waiting to enter a server.
+	if (finalecount == 2 && !server && !I_CompanionServerRunning())
 		S_ChangeMusicInternal("_CHSEL", true);
 }
 

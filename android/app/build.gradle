@@ -17,11 +17,11 @@ android {
 
         minSdkVersion 21
         targetSdkVersion 36
-        versionCode 510150
-        versionName "5.150-android.1-${targetTag}"
+        versionCode 510160
+        versionName "1.6.0"
         externalNativeBuild {
             ndkBuild {
-//                arguments "APP_PLATFORM=android-16"
+
                 abiFilters targetAbi
             }
         }
@@ -54,13 +54,13 @@ android {
             useBuildDate = false
         }
 
-        // Lactozilla: This formats the application package's name.
+
         def srb2PackageName = "srb2-optimized-android-${targetTag}"
 
-        // Game version string
+
         srb2PackageName += "-v" + (defaultConfig.versionName).replace(".", "")
 
-        // Build date
+
         if (defaultConfig.ext.useBuildDate)
             srb2PackageName += "-" + (new Date()).format('yyyyMMdd')
 
@@ -86,7 +86,7 @@ android {
         }
     }
 
-    // Lactozilla: This task executes the comptime script.
+
     task generateCompTime(type: Exec) {
         def comptimeScript = 'comptime'
         def repositoryDir = file("$projectDir/../..").canonicalFile

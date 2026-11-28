@@ -14,7 +14,7 @@
 #define __DEH_TABLES_H__
 
 #include "doomdef.h" // Constants
-#include "d_think.h" // actionf_p1
+#include "d_think.h"
 #include "info.h" // Mobj, state, sprite, etc constants
 #include "lua_script.h"
 

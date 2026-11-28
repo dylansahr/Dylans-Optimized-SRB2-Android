@@ -3468,28 +3468,27 @@ void P_CalcChasePostImg(player_t *player, camera_t *thiscam)
 
 	if (player->pflags & PF_FLIPCAM && !(player->powers[pw_carry] == CR_NIGHTSMODE) && player->mo->eflags & MFE_VERTICALFLIP)
 		postimg = postimg_flip;
-	else if (player->awayviewtics && player->awayviewmobj && !P_MobjWasRemoved(player->awayviewmobj)) // Camera must obviously exist
-	{
-		camera_t dummycam;
-		dummycam.subsector = player->awayviewmobj->subsector;
-		dummycam.x = player->awayviewmobj->x;
-		dummycam.y = player->awayviewmobj->y;
-		dummycam.z = player->awayviewmobj->z;
-		//dummycam.height = 40*FRACUNIT; // alt view height is 20*FRACUNIT
-		dummycam.height = 0;			 // Why? Remote viewpoint cameras have no height.
-		// Are we in water?
-		if (P_CameraCheckWater(&dummycam))
-			postimg = postimg_water;
-		else if (P_CameraCheckHeat(&dummycam))
-			postimg = postimg_heat;
-	}
 	else
 	{
-		// Are we in water?
-		if (P_CameraCheckWater(thiscam))
-			postimg = postimg_water;
-		else if (P_CameraCheckHeat(thiscam))
-			postimg = postimg_heat;
+		camera_t awaycam;
+		mobj_t *away = player->awayviewmobj;
+		if (player->awayviewtics && away && !P_MobjWasRemoved(away))
+		{
+			awaycam.subsector = away->subsector;
+			awaycam.x = away->x;
+			awaycam.y = away->y;
+			awaycam.z = away->z;
+			awaycam.height = 0;
+			thiscam = &awaycam;
+		}
+
+		if (thiscam->subsector && thiscam->subsector->sector)
+		{
+			if (P_CameraCheckWater(thiscam))
+				postimg = postimg_water;
+			else if (P_CameraCheckHeat(thiscam))
+				postimg = postimg_heat;
+		}
 	}
 
 	if (postimg == postimg_none)
@@ -3551,10 +3550,10 @@ boolean P_CameraThinker(player_t *player, camera_t *thiscam, boolean resetcalled
 	thiscam->floorz = tmfloorz;
 	thiscam->ceilingz = tmceilingz;
 
-	if (thiscam->momz || player->mo->pmomz)
+	const fixed_t platform_move = resetcalled ? 0 : player->mo->pmomz;
+	if (thiscam->momz || platform_move)
 	{
-		// adjust height
-		thiscam->z += thiscam->momz + player->mo->pmomz;
+		thiscam->z += thiscam->momz + platform_move;
 
 		if (!itsatwodlevel && !(player->pflags & PF_NOCLIP || player->powers[pw_carry] == CR_NIGHTSMODE))
 		{
@@ -10147,11 +10146,11 @@ static boolean P_DormantCustomScenery(const mobj_t *mobj)
 {
 	const sector_t *sector;
 
-	/* Free-slot scenery has no built-in type-specific thinker. If it is an
-	 * infinite, motionless decoration with no Lua thinker or dynamic links,
-	 * all of the remaining work in P_MobjThinker is provably a no-op. This is
-	 * intentionally conservative: stock scenery, moving sectors, FOFs,
-	 * triggers, shields and interactive objects keep the normal path. */
+
+
+
+
+
 	if (mobj->type < MT_FIRSTFREESLOT
 	|| !(mobj->flags & MF_SCENERY)
 	|| (mobj->flags & (MF_BOXICON|MF_SOLID|MF_SPECIAL|MF_SHOOTABLE|MF_ENEMY|MF_BOSS|MF_MISSILE|MF_PUSHABLE|MF_PAIN|MF_SPRING|MF_MONITOR|MF_FIRE))
@@ -10490,11 +10489,11 @@ void P_SceneryThinker(mobj_t *mobj)
 {
 	sector_t *sector = mobj->subsector ? mobj->subsector->sector : NULL;
 
-	/* Infinite-state decorations on an ordinary, motionless floor have no work
-	 * to perform here. P_MobjThinker has already handled trigger checks, stale
-	 * targets and scale changes before calling us. Stay conservative around
-	 * water/FOFs/moving sectors and box icons so map mechanics remain exactly
-	 * deterministic in multiplayer. */
+
+
+
+
+
 	if (!(mobj->flags & MF_BOXICON)
 	&& !mobj->momx && !mobj->momy && !mobj->momz
 	&& mobj->state && mobj->tics == -1

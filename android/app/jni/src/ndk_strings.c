@@ -1,13 +1,13 @@
-// SONIC ROBO BLAST 2
+
 //-----------------------------------------------------------------------------
 // Copyright (C) 2020-2022 by Jaime Ita Passos.
 //
-// This program is free software distributed under the
+
 // terms of the GNU General Public License, version 2.
-// See the 'LICENSE' file for more details.
+
 //-----------------------------------------------------------------------------
-/// \file  ndk_strings.c
-/// \brief Android string functions
+
+
 
 #include "jni_android.h"
 #include "ndk_strings.h"

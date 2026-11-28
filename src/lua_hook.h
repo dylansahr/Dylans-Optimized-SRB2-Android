@@ -136,6 +136,9 @@ int LUA_HookCharacterHUD
 int  LUA_HookMobj(mobj_t *, int hook);
 boolean LUA_HookMobjAvailable(mobjtype_t type, int hook);
 int  LUA_Hook2Mobj(mobj_t *, mobj_t *, int hook);
+#if defined(_WIN32) && !defined(DEDICATED)
+void LUA_FormatCrashHook(char *buffer, size_t size);
+#endif
 void LUA_HookInt(INT32 integer, int hook);
 void LUA_HookBool(boolean value, int hook);
 int  LUA_HookPlayer(player_t *, int hook);
@@ -169,7 +172,7 @@ fixed_t LUA_HookPlayerHeight(player_t *player);
 int  LUA_HookPlayerCanEnterSpinGaps(player_t *player);
 
 #ifdef __ANDROID__
-// ANDROID EXCLUSIVE
+
 int LUA_HookTouchDown(int id, float x, float y);
 int LUA_HookTouchUp(int id, float x, float y);
 #endif

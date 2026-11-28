@@ -8,7 +8,7 @@ import android.os.Handler;
 import android.os.SystemClock;
 import android.widget.TextView;
 
-/** A separate, private process waits for the SDL process to save and exit. */
+
 public class RestartActivity extends Activity {
     static final String SERVER = "org.srb2.optimized.CLEAN_JOIN";
     private final Handler handler = new Handler();
@@ -59,7 +59,7 @@ public class RestartActivity extends Activity {
     @Override public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         super.onDestroy();
-        // This activity has its own process and retains no game state.
+
         if (isFinishing()) android.os.Process.killProcess(android.os.Process.myPid());
     }
 }

@@ -245,10 +245,10 @@ void P_InitPicAnims(void)
 	animdefs = NULL;
 }
 
-/* If one frame of an animated texture is used by the current map, every frame
- * can become visible a few tics later. Expand the renderer's presence flags so
- * those frames can be prepared during the loading screen instead of blocking
- * the first gameplay frame on which the animation reaches them. */
+
+
+
+
 void P_ExpandTextureAnimationPresence(UINT8 *present, size_t count)
 {
 	anim_t *anim;
@@ -275,9 +275,9 @@ void P_ExpandTextureAnimationPresence(UINT8 *present, size_t count)
 	}
 }
 
-/* Give every frame the reference priority of the most-used frame in its set.
- * Presence expansion alone left later frames behind all directly referenced
- * textures, even though an animation can select them within a few tics. */
+
+
+
 void P_ExpandTextureAnimationUsage(UINT32 *usage, size_t count)
 {
 	anim_t *anim;
@@ -2125,7 +2125,7 @@ void P_SwitchWeather(INT32 weathernum)
 				precipmobj->precipflags &= ~PCF_INVISIBLE;
 
 				precipmobj->precipflags |= PCF_RAIN;
-				//think->function = (actionf_p1)P_RainThinker;
+
 			}
 			else if (weathernum == PRECIP_SNOW) // Rain To Snow
 			{
@@ -2150,11 +2150,11 @@ void P_SwitchWeather(INT32 weathernum)
 
 				precipmobj->precipflags &= ~(PCF_INVISIBLE|PCF_RAIN);
 
-				//think->function = (actionf_p1)P_SnowThinker;
+
 			}
 			else // Remove precip, but keep it around for reuse.
 			{
-				//think->function = (actionf_p1)P_NullPrecipThinker;
+
 
 				precipmobj->precipflags |= PCF_INVISIBLE;
 			}

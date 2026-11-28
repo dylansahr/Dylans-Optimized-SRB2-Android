@@ -8,8 +8,6 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 
-// CONTROL SCHEMES
-import org.stjr.srb2.layout.MenuNavigation;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -18,11 +16,13 @@ import java.util.Set;
 
 public class MasterControls extends View {
     private final Paint paint, pressedPaint, textPaint;
-    private Layout currentLayout; // The active behavior
+    private Layout currentLayout;
+    private boolean originalButtons;
+    private OriginalTouchArt originalArt;
     private String currentLayoutName;
     private final Map<Integer, Boolean> currentPressedIDs = new HashMap<>();
     private final Set<Integer> suppressedPointerIDs = new HashSet<>();
-    // Initalizes controls and gets control layout.
+
     private int cameraId = -1;
     private float cameraX = 0;
     private float cameraY = 0;
@@ -48,30 +48,47 @@ public class MasterControls extends View {
         textPaint.setTextSize(30);
         textPaint.setTextAlign(Paint.Align.CENTER);
 
-        // Start with the standard layout
+
         setLayoutByName(layoutName);
     }
 
-    // Used in C and during initalization.
+
     public void setLayoutByName(String layoutName) {
         this.currentLayoutName = layoutName;
         post(() -> {
-            try {
-                // Dynamically find the class in the layout package
-                String className = "org.stjr.srb2.layout." + layoutName;
-                Class<? extends Layout> layoutClass = Class.forName(className).asSubclass(Layout.class);
-
-                // Instantiate it using the default constructor
-                Layout newLayout = layoutClass.getDeclaredConstructor().newInstance();
-                setLayout(newLayout);
-                setVisibility(VISIBLE);
-            } catch (Exception e) {
-                android.util.Log.e("MasterControls", "Could not find or create layout: " + layoutName, e);
-            }
+            applyLayout(layoutName);
+            setVisibility(VISIBLE);
         });
     }
 
-    // Used in C
+    public void setOriginalButtons(boolean enabled) {
+        post(() -> {
+            if (originalButtons == enabled) return;
+            originalButtons = enabled;
+            String name = currentLayoutName;
+            if (hasOriginalLayout(name)) applyLayout(name);
+        });
+    }
+
+    private boolean hasOriginalLayout(String name) {
+        return "Gameplay".equals(name) || "MenuNavigation".equals(name);
+    }
+
+    private void applyLayout(String name) {
+        if (originalButtons && hasOriginalLayout(name)) {
+            if (originalArt == null) originalArt = new OriginalTouchArt(getContext());
+            setLayout(new OriginalTouchLayout(originalArt, "MenuNavigation".equals(name)));
+            return;
+        }
+        try {
+            String className = "org.stjr.srb2.layout." + name;
+            Class<? extends Layout> layoutClass = Class.forName(className).asSubclass(Layout.class);
+            setLayout(layoutClass.getDeclaredConstructor().newInstance());
+        } catch (ReflectiveOperationException | ClassCastException e) {
+            Log.e("MasterControls", "Could not create layout: " + name, e);
+        }
+    }
+
     public void setControlsVisible(final boolean visible) {
         post(() -> {
             if (!visible) releaseTouches();
@@ -79,8 +96,8 @@ public class MasterControls extends View {
         });
     }
 
-    // Called from native settings. Scale by the actual view, independently of
-    // Android display density and the game's internal rendering resolution.
+
+
     public void setButtonSize(final int percent) {
         post(() -> {
             buttonSize = Math.max(50, Math.min(150, percent));
@@ -108,8 +125,8 @@ public class MasterControls extends View {
         updateGeometryScale();
     }
 
-    // Keep the view available while its artwork is hidden so the first touch
-    // restores the controls and can immediately operate them.
+
+
     public void onControllerActivity(int deviceId) {
         if (activeControllerId == deviceId) return;
         releaseTouches();
@@ -124,17 +141,17 @@ public class MasterControls extends View {
         }
     }
 
-    // Used in C
+
     public boolean getControlsVisible() {
         return getVisibility() == VISIBLE;
     }
 
-    // Used in C
+
     public String getLayoutName() {
         return currentLayoutName;
     }
 
-    // Used in C and initalizing
+
     public void setLayout(Layout layout) {
         releaseTouches();
         this.currentLayout = layout;
@@ -145,7 +162,7 @@ public class MasterControls extends View {
     private void releaseTouches() {
         if (currentLayout != null) {
             suppressedPointerIDs.addAll(currentPressedIDs.keySet());
-            currentLayout.releaseAll(); // Clean up keys before swapping
+            currentLayout.releaseAll();
         }
         if (cameraId != -1) {
             org.stjr.srb2.SRB2Game.nativeOnTouchUp(cameraId, cameraX, cameraY);
@@ -155,7 +172,7 @@ public class MasterControls extends View {
         cameraId = -1;
     }
 
-    // What happens on touch?
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (currentLayout == null) return false;
@@ -210,11 +227,11 @@ public class MasterControls extends View {
                 if (currentLayout.handleTouch(action, x, y, id, width, height)) {
                     currentPressedIDs.put(id, true);
                 } else if (cameraId == -1) {
-                    // initialize camera
-                    // this kind of implementation for mobile controls does something really weird
-                    // putting a finger down on the screen with nothing else pressed lets you manipulate mouse movement
-                    // we dont even have to put the effort ourselves lol
-                    // except we do, when other fingers come into play
+
+
+
+
+
                     cameraId = id;
                     cameraX = x;
                     cameraY = y;
@@ -231,7 +248,7 @@ public class MasterControls extends View {
         }
 
         invalidate();
-        return true; // ALWAYS return true so we don't lose tracking of any finger
+        return true;
     }
 
     @Override

@@ -18,35 +18,35 @@ public class Gameplay extends Layout {
     private static final float utilityButtonSpacing = 115;
     public Gameplay() {
         this.buttons = new Button[]{
-            // First, we will create a joystick so the player can move.
+
             new Joystick(
-                    0f, // The X scale across the screen. 0 is left, 1 is right, 0.5 is middle.
-                    1f, // The Y scale across the screen. 0 is up, 1 is down, 0.5 is middle.
-                    screenOffset + finalJoystickRadius, // The X offset for the button.
-                    -finalJoystickRadius - screenOffset, // The Y offset for the button.
-                    finalJoystickRadius - finalJoystickSpacing, // The radius of the joystick.
-                    finalJoystickSpacing, // The radius of the spacing.
+                    0f,
+                    1f,
+                    screenOffset + finalJoystickRadius,
+                    -finalJoystickRadius - screenOffset,
+                    finalJoystickRadius - finalJoystickSpacing,
+                    finalJoystickSpacing,
                     KeyEvent.KEYCODE_A,
                     KeyEvent.KEYCODE_S,
                     KeyEvent.KEYCODE_W,
                     KeyEvent.KEYCODE_D
             ),
-            // Finally, a simple button.
+
             new Button(
-                    1f, // The X scale across the screen.
-                    1f, // The Y scale across the screen.
-                    -finalOffset - screenOffset, // The X offset for the button.
-                    -finalOffset - screenOffset, // The Y offset for the button.
-                    finalRadius, // The width of the button.
+                    1f,
+                    1f,
+                    -finalOffset - screenOffset,
+                    -finalOffset - screenOffset,
+                    finalRadius,
                     "Jump",
                     KeyEvent.KEYCODE_SPACE
             ),
             new Button(
-                    1f, // The X scale across the screen.
-                    1f, // The Y scale across the screen.
-                    -finalOffset - screenOffset - finalSpacing, // The X offset for the button.
-                    -finalOffset - screenOffset, // The Y offset for the button.
-                    finalRadius, // The width of the button.
+                    1f,
+                    1f,
+                    -finalOffset - screenOffset - finalSpacing,
+                    -finalOffset - screenOffset,
+                    finalRadius,
                     "Spin",
                     KeyEvent.KEYCODE_SHIFT_LEFT
             ),

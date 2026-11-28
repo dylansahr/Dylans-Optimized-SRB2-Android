@@ -14,7 +14,7 @@ mkdir=mkdir -p
 cat=cat
 endif
 
-# SRB2Android #
+
 ifndef MAKE_DIR
 MAKE_DIR:=Makefile.d/
 endif

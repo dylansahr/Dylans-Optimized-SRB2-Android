@@ -145,7 +145,7 @@ size_t strlcpy(char *dst, const char *src, size_t siz);
 
 /* Boolean type definition */
 
-#ifndef bool // backwards compat for older GNU
+#ifndef bool
 #include <stdbool.h>
 #endif
 

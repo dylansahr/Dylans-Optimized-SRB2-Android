@@ -1,14 +1,14 @@
-// SONIC ROBO BLAST 2
+
 //-----------------------------------------------------------------------------
 // Copyright (C) 2020-2021 by Jaime Ita Passos.
 // Copyright (C) 1997-2020 by Sam "Slouken" Lantinga.
 //
-// This program is free software distributed under the
+
 // terms of the GNU General Public License, version 2.
-// See the 'LICENSE' file for more details.
+
 //-----------------------------------------------------------------------------
-/// \file  jni_android.h
-/// \brief Android JNI functions
+
+
 
 #ifndef __JNI_ANDROID_H__
 #define __JNI_ANDROID_H__
@@ -28,6 +28,7 @@ void JNI_SetupDeviceInfo(void);
 void JNI_SetupABIList(void);
 void JNI_SetTouchVisible(boolean visible);
 void JNI_SetTouchButtonSize(INT32 percent);
+void JNI_SetOriginalTouchButtons(boolean enabled);
 boolean JNI_GetTouchVisible(void);
 void JNI_SetTouchLayout(const char *layoutName);
 const char *JNI_GetTouchLayout(void);

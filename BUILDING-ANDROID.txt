@@ -1,7 +1,19 @@
-Dylan's Optimized SRB2 Build V5.150 Android.1 - separate Android source
+Dylan's Optimized SRB2 Build V1.6.0 for Android
 
-Build with JDK 17+, Android SDK platform 36, build tools 35.0.0, and NDK 28.0.12433566 rc1. Set JAVA_HOME and ANDROID_HOME. On Windows run android/build-windows.ps1 -Variant GameFullRelease -Architecture Arm64, or use -Architecture Legacy32 for armeabi-v7a. The helper maps paths containing spaces to a temporary drive. On Linux or macOS, make comptime.sh executable if needed, enter the android directory, and run sh ./gradlew assembleGameFullRelease -PtargetAbi=arm64-v8a (or armeabi-v7a).
+Build with JDK 17 or newer, Android SDK Platform 36, Build Tools 35.0.0,
+and NDK 28.0.12433566 rc1. Set JAVA_HOME and ANDROID_HOME.
 
-Full APKs include the five required game assets. GameNoAssets variants omit the base game data. This source contains the shared V5.150 portal/shield rendering and music fixes while preserving Android's touch controls, guided controller recording, button-size option, and mobile menu. Desktop mouse-only menu sound behavior is not imported into the mobile menu. Windows-specific code remains guarded by _WIN32.
+On Windows, run android/build-windows.ps1 -Variant GameFullRelease
+-Architecture Arm64. Use -Architecture Legacy32 for the 32-bit APK.
 
-Local SDK paths, build caches, signing keys, generated APKs, and verification reports are excluded from this source package. Release builds use the local Android debug signing configuration; your own signing certificate will differ from the distributed APK and cannot replace that installed app without a matching key. Source code and dependency license notices are included.
+On Linux or macOS, enter android and run:
+  sh ./gradlew assembleGameFullRelease -PtargetAbi=arm64-v8a
+Use -PtargetAbi=armeabi-v7a for the 32-bit APK. Copy the resulting APK
+before switching architecture, as Gradle reuses the output directory.
+
+GameFull includes the SRB2 2.2.15 game data and Android artwork. The game
+can also be built with the GameNoAssets flavor using separate game data.
+
+The build uses the standard local Android debug signing configuration.
+To replace an existing install in place, sign with the same certificate
+used by that install. Signing keys are supplied locally.

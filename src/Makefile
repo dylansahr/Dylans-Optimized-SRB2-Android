@@ -285,9 +285,9 @@ endif
 endif
 endif
 
-# Keep dependencies active after make restarts and in silent builds. Otherwise
-# a regenerated .d file drops header/included-drawer prerequisites from the next
-# pass, leaving old object code linked against newly compiled callers.
+
+
+
 ifndef cleanonly
 ifndef SILENT
 ifndef MAKE_RESTARTS
