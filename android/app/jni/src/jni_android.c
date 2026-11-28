@@ -540,22 +540,6 @@ void JNI_SetTouchButtonSize(INT32 percent)
 	}
 }
 
-void JNI_SetOriginalTouchButtons(boolean enabled)
-{
-	JNIEnv *env = JNI_GetEnv();
-	jclass controlsClass;
-	jobject controlsObj = JNI_GetMasterControls(env, &controlsClass);
-
-	if (controlsObj)
-	{
-		jmethodID mid = (*env)->GetMethodID(env, controlsClass, "setOriginalButtons", "(Z)V");
-		if (mid)
-			(*env)->CallVoidMethod(env, controlsObj, mid, (jboolean)enabled);
-		(*env)->DeleteLocalRef(env, controlsClass);
-		(*env)->DeleteLocalRef(env, controlsObj);
-	}
-}
-
 boolean JNI_GetTouchVisible(void)
 {
 	JNIEnv *env = JNI_GetEnv();

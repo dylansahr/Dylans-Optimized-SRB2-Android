@@ -17,7 +17,6 @@ import java.util.Set;
 public class MasterControls extends View {
     private final Paint paint, pressedPaint, textPaint;
     private Layout currentLayout;
-    private boolean originalButtons;
     private OriginalTouchArt originalArt;
     private String currentLayoutName;
     private final Map<Integer, Boolean> currentPressedIDs = new HashMap<>();
@@ -61,23 +60,11 @@ public class MasterControls extends View {
         });
     }
 
-    public void setOriginalButtons(boolean enabled) {
-        post(() -> {
-            if (originalButtons == enabled) return;
-            originalButtons = enabled;
-            String name = currentLayoutName;
-            if (hasOriginalLayout(name)) applyLayout(name);
-        });
-    }
-
-    private boolean hasOriginalLayout(String name) {
-        return "Gameplay".equals(name) || "MenuNavigation".equals(name);
-    }
-
     private void applyLayout(String name) {
-        if (originalButtons && hasOriginalLayout(name)) {
+        boolean menu = "MenuNavigation".equals(name);
+        if (menu || "Gameplay".equals(name)) {
             if (originalArt == null) originalArt = new OriginalTouchArt(getContext());
-            setLayout(new OriginalTouchLayout(originalArt, "MenuNavigation".equals(name)));
+            setLayout(new OriginalTouchLayout(originalArt, menu));
             return;
         }
         try {

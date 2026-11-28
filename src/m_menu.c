@@ -164,10 +164,6 @@ static void M_MenuMouse_OnChange(void);
 #ifdef __ANDROID__
 static consvar_t cv_menumouse = CVAR_INIT("menumouse", "Off", CV_SAVE|CV_CALL, CV_OnOff, M_MenuMouse_OnChange);
 static void M_TouchButtonSize_OnChange(void);
-static void M_TouchButtonLayout_OnChange(void);
-static CV_PossibleValue_t touchbuttonlayout_cons_t[] = {{0, "Current"}, {1, "Original"}, {0, NULL}};
-static consvar_t cv_touchbuttonlayout = CVAR_INIT("touchbuttonlayout", "Current", CV_SAVE|CV_CALL,
-	touchbuttonlayout_cons_t, M_TouchButtonLayout_OnChange);
 static CV_PossibleValue_t touchbuttonsize_cons_t[] = {{50, "MIN"}, {150, "MAX"}, {0, NULL}};
 static consvar_t cv_touchbuttonsize = CVAR_INIT("touchbuttonsize", "100", CV_SAVE|CV_CALL,
 	touchbuttonsize_cons_t, M_TouchButtonSize_OnChange);
@@ -1191,9 +1187,8 @@ static menuitem_t OP_P1ControlsMenu[] =
 	{IT_SUBMENU | IT_STRING, NULL, "Mouse Options...", &OP_MouseOptionsDef, 20},
 	{IT_SUBMENU | IT_STRING, NULL, "Gamepad Options...", &OP_Joystick1Def, 30},
 #else
-	{IT_STRING | IT_CVAR, NULL, "Touch Buttons", &cv_touchbuttonlayout, 20},
-	{IT_STRING | IT_CVAR | IT_CV_SLIDER, NULL, "Touch Button Size", &cv_touchbuttonsize, 30},
-	{IT_SUBMENU | IT_STRING, NULL, "Gamepad Options...", &OP_Joystick1Def, 40},
+	{IT_STRING | IT_CVAR | IT_CV_SLIDER, NULL, "Touch Button Size", &cv_touchbuttonsize, 20},
+	{IT_SUBMENU | IT_STRING, NULL, "Gamepad Options...", &OP_Joystick1Def, 30},
 #endif
 
 	{IT_SUBMENU | IT_STRING, NULL, "Camera Options...", &OP_CameraOptionsDef,	50},
@@ -3581,9 +3576,8 @@ static void M_MenuMouse_OnChange(void)
 }
 
 #ifdef __ANDROID__
-static void M_TouchButtonLayout_OnChange(void)
+static void M_IgnoreLegacyTouchButtonLayout(void)
 {
-	JNI_SetOriginalTouchButtons(cv_touchbuttonlayout.value != 0);
 }
 
 static void M_TouchButtonSize_OnChange(void)
@@ -5013,7 +5007,7 @@ void M_RegisterEarlyMenuVariables(void)
 	CV_RegisterVar(&cv_menumousesound);
 #ifdef __ANDROID__
 	CV_RegisterVar(&cv_touchbuttonsize);
-	CV_RegisterVar(&cv_touchbuttonlayout);
+	COM_AddCommand("touchbuttonlayout", M_IgnoreLegacyTouchButtonLayout, COM_LOCAL);
 #endif
 	CV_RegisterVar(&cv_hostmode);
 	CV_RegisterVar(&cv_autoportmap);
