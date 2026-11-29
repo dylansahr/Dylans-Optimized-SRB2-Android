@@ -13,6 +13,7 @@
 #include "jni_android.h"
 #include "SDL.h"
 #include "../../../../src/screen.h"
+#include "../../../../src/i_video.h"
 #include "../../../../src/w_wad.h"
 #include "../../../../src/z_zone.h"
 #include "../../../../src/lua_script.h"
@@ -407,6 +408,25 @@ void JNI_DisplayToast(const char *text)
 	SDL_AndroidShowToast(text, 1, -1, 0, 0);
 }
 
+boolean JNI_OpenGameFolder(void)
+{
+	JNIEnv *env = JNI_GetEnv();
+	jobject activity = (jobject)SDL_AndroidGetActivity();
+	jmethodID method;
+	boolean opened;
+
+	if (!activity)
+		return false;
+	method = (*env)->GetMethodID(env, activityClass, "openGameFolder", "()V");
+	if (method)
+		(*env)->CallVoidMethod(env, activity, method);
+	opened = method && !(*env)->ExceptionCheck(env);
+	if ((*env)->ExceptionCheck(env))
+		(*env)->ExceptionClear(env);
+	(*env)->DeleteLocalRef(env, activity);
+	return opened;
+}
+
 int JNI_GetGameWidth(void)
 {
 	return vid.width;
@@ -445,6 +465,13 @@ JNIEXPORT jboolean JNICALL Java_org_stjr_srb2_SRB2Game_nativeOnTouchDown(JNIEnv 
 JNIEXPORT jboolean JNICALL Java_org_stjr_srb2_SRB2Game_nativeOnTouchUp(JNIEnv *env, jclass cls, jint id, jfloat x, jfloat y)
 {
 	return JNI_OnTouchUp(id, x, y) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_org_stjr_srb2_SRB2Game_nativeOnTouchTap(JNIEnv *env, jclass cls, jfloat x, jfloat y)
+{
+	(void)env;
+	(void)cls;
+	I_QueueAndroidTouchTap(x, y);
 }
 
 void JNI_ResetBorder(void *data, size_t size)
@@ -519,6 +546,22 @@ void JNI_SetTouchVisible(boolean visible)
 		{
 			(*env)->CallVoidMethod(env, controlsObj, mid, (jboolean)visible);
 		}
+		(*env)->DeleteLocalRef(env, controlsClass);
+		(*env)->DeleteLocalRef(env, controlsObj);
+	}
+}
+
+void JNI_SetTouchButtonLook(boolean classic)
+{
+	JNIEnv *env = JNI_GetEnv();
+	jclass controlsClass;
+	jobject controlsObj = JNI_GetMasterControls(env, &controlsClass);
+
+	if (controlsObj)
+	{
+		jmethodID mid = (*env)->GetMethodID(env, controlsClass, "setButtonLook", "(Z)V");
+		if (mid)
+			(*env)->CallVoidMethod(env, controlsObj, mid, (jboolean)classic);
 		(*env)->DeleteLocalRef(env, controlsClass);
 		(*env)->DeleteLocalRef(env, controlsObj);
 	}

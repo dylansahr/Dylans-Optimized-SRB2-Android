@@ -157,6 +157,10 @@ UINT32 I_GetRefreshRate(void);
 boolean I_VSyncProvidesPacing(void);
 boolean I_CompositorProvidesPacing(void);
 
+#ifdef __ANDROID__
+void I_QueueAndroidTouchTap(float x, float y);
+#endif
+
 
 
 boolean I_WindowManagerBlockedDuring(precise_t started, precise_t finished);

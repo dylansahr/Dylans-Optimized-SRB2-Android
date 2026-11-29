@@ -1,4 +1,4 @@
-Dylan's Optimized SRB2 Build V1.6.0 for Android
+Dylan's Optimized SRB2 Build V1.6.1 for Android
 
 Build with JDK 17 or newer, Android SDK Platform 36, Build Tools 35.0.0,
 and NDK 28.0.12433566 rc1. Set JAVA_HOME and ANDROID_HOME.
@@ -13,6 +13,8 @@ before switching architecture, as Gradle reuses the output directory.
 
 GameFull includes the SRB2 2.2.15 game data and Android artwork. The game
 can also be built with the GameNoAssets flavor using separate game data.
+
+Game files are stored in Android/media/org.srb2.optimized/SRB2 v2.2.
 
 The build uses the standard local Android debug signing configuration.
 To replace an existing install in place, sign with the same certificate

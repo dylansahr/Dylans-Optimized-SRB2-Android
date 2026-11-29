@@ -32,6 +32,7 @@
 #include "byteptr.h"
 #include "p_saveg.h"
 #include "g_game.h" // for player_names
+#include "netcode/d_clisrv.h"
 #include "netcode/d_netcmd.h"
 #include "netcode/net_command.h"
 #include "hu_stuff.h"
@@ -1574,6 +1575,18 @@ static void Setvalue(consvar_t *var, const char *valstr, boolean stealth)
 {
 	boolean override = false;
 	INT32 overrideval = 0;
+
+	if (var == &cv_netlowlatency && (!stricmp(valstr, "Maximum") || !strcmp(valstr, "3")))
+		valstr = var->defaultvalue;
+#ifdef __ANDROID__
+	if (!stricmp(var->name, "touchbuttonlook"))
+	{
+		if (!stricmp(valstr, "Original"))
+			valstr = "Old";
+		else if (!stricmp(valstr, "Classic") || !stricmp(valstr, "Outlined"))
+			valstr = "New";
+	}
+#endif
 
 	// raise 'can change' code
 	LUA_CVarChanged(var); // let consolelib know what cvar this is.

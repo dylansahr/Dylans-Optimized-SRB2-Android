@@ -45,6 +45,16 @@
         android:pageSizeCompat="enabled"
         android:theme="@style/AppTheme" >
 
+        <provider android:name=".GameFolderProvider"
+            android:authorities="${applicationId}.gamefiles"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
         <activity android:name="RestartActivity"
             android:exported="false"
             android:process=":restart"

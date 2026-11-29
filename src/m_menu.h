@@ -194,6 +194,9 @@ boolean M_Responder(event_t *ev);
 
 // Called by main loop, only used for menu (skull cursor) animation.
 void M_Ticker(void);
+#ifdef __ANDROID__
+void M_RefreshAndroidAddons(void);
+#endif
 
 // Called by main loop, draws the menus directly into the screen buffer.
 void M_Drawer(void);

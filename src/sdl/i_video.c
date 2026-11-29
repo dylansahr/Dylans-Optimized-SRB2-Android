@@ -1157,6 +1157,9 @@ static void Impl_HandleWindowEvent(SDL_WindowEvent evt)
 			kbfocus = SDL_TRUE;
 			mousefocus = SDL_TRUE;
 			reacquire = SDL_TRUE;
+#ifdef __ANDROID__
+			M_RefreshAndroidAddons();
+#endif
 			VID_UpdateRefreshRate(true);
 			break;
 		case SDL_WINDOWEVENT_FOCUS_LOST:
@@ -1558,6 +1561,23 @@ static void Impl_HandleJoystickButtonEvent(SDL_JoyButtonEvent evt, Uint32 type)
 
 
 
+#ifdef __ANDROID__
+static SDL_atomic_t android_tap_event;
+
+void I_QueueAndroidTouchTap(float x, float y)
+{
+	const int type = SDL_AtomicGet(&android_tap_event);
+	if (type <= 0)
+		return;
+
+	SDL_Event event = {0};
+	event.type = (Uint32)type;
+	event.tfinger.x = x;
+	event.tfinger.y = y;
+	SDL_PushEvent(&event);
+}
+#endif
+
 void I_GetEvent(void)
 {
 	SDL_Event evt;
@@ -1571,9 +1591,25 @@ void I_GetEvent(void)
 	}
 
 	mousemovex = mousemovey = 0;
+#ifdef __ANDROID__
+	const Uint32 tapType = (Uint32)SDL_AtomicGet(&android_tap_event);
+#endif
 
 	while (SDL_PollEvent(&evt))
 	{
+#ifdef __ANDROID__
+		if (evt.type == tapType)
+		{
+			const float x = evt.tfinger.x, y = evt.tfinger.y;
+			if (menuactive && havefocus && x >= 0 && y >= 0 && x < 1 && y < 1)
+			{
+				const event_t tap = {.type = ev_touchtap,
+					.x = (INT32)(x * vid.width), .y = (INT32)(y * vid.height)};
+				D_PostEvent(&tap);
+			}
+			continue;
+		}
+#endif
 		switch (evt.type)
 		{
 			case SDL_WINDOWEVENT:
@@ -2767,6 +2803,9 @@ void I_StartupGraphics(void)
 		CONS_Printf(M_GetText("Couldn't initialize SDL's Video System: %s\n"), SDL_GetError());
 		return;
 	}
+#endif
+#ifdef __ANDROID__
+	SDL_AtomicSet(&android_tap_event, (int)SDL_RegisterEvents(1));
 #endif
 	{
 		const char *vd = SDL_GetCurrentVideoDriver();

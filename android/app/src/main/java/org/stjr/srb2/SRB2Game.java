@@ -6,7 +6,11 @@ import org.stjr.srb2.touch.MasterControls;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -17,6 +21,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.provider.DocumentsContract;
 import android.util.Log;
 import android.util.LruCache;
 import android.view.MotionEvent;
@@ -183,6 +188,7 @@ public class SRB2Game extends SDLActivity {
 
 	public static native boolean nativeOnTouchDown(int id, float x, float y);
 	public static native boolean nativeOnTouchUp(int id, float x, float y);
+	public static native void nativeOnTouchTap(float x, float y);
 
 	private static LruCache<String, Bitmap> borderCache;
 
@@ -318,16 +324,52 @@ public class SRB2Game extends SDLActivity {
 		return false;
 	}
 
+	public void openGameFolder() {
+		runOnUiThread(() -> {
+			if (isFinishing() || isDestroyed()) return;
+			File folder = GameFolderProvider.getGameDirectory(this);
+			if (folder == null || !folder.isDirectory()) {
+				new AlertDialog.Builder(this).setTitle("SRB2 Folder")
+						.setMessage("The game folder is currently unavailable.")
+						.setPositiveButton("OK", null).show();
+				return;
+			}
+
+			Intent files = new Intent(Intent.ACTION_VIEW).setDataAndType(
+					GameFolderProvider.getRootUri(this), DocumentsContract.Root.MIME_TYPE_ITEM);
+			try {
+				startActivity(files);
+				return;
+			} catch (ActivityNotFoundException | SecurityException error) {
+				Log.w("SRB2", "Could not open the game folder in Files", error);
+			}
+
+			String path = folder.getAbsolutePath();
+			new AlertDialog.Builder(this).setTitle("SRB2 Folder")
+					.setMessage("In your file manager, open\n\n" + path)
+					.setNeutralButton("Copy Path", (dialog, which) -> {
+						ClipboardManager clipboard = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+						if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("SRB2 Folder", path));
+					})
+					.setPositiveButton("OK", null).show();
+		});
+	}
+
 	private boolean installBundledGameData() {
 		try {
 			if (!hasBundledGameData())
 				return true;
 
-			File[] mediaDirs = getExternalMediaDirs();
-			File dataDir = (mediaDirs != null && mediaDirs.length > 0 && mediaDirs[0] != null)
-					? new File(mediaDirs[0], "SRB2 v2.2") : null;
+			File dataDir = GameFolderProvider.getGameDirectory(this);
 			if (dataDir == null)
 				throw new IOException("Android did not provide a public media directory.");
+			File parent = dataDir.getParentFile().getCanonicalFile();
+			File previousAppFolder = new File(parent, "Sonic Robo Blast 2");
+			if (!dataDir.exists() && previousAppFolder.isDirectory()
+					&& previousAppFolder.equals(previousAppFolder.getCanonicalFile())
+					&& !previousAppFolder.renameTo(dataDir))
+				throw new IOException("Could not move the previous app folder to " + dataDir.getAbsolutePath());
+
 			if (!dataDir.exists() && !dataDir.mkdirs())
 				throw new IOException("Could not create " + dataDir.getAbsolutePath());
 
@@ -421,6 +463,7 @@ public class SRB2Game extends SDLActivity {
 			return;
 		}
 
+		GameFolderProvider.notifyFolderReady(this);
 
 
 

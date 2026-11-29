@@ -7,7 +7,10 @@ import android.graphics.Paint;
 import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 
+import org.stjr.srb2.layout.Gameplay;
+import org.stjr.srb2.layout.MenuNavigation;
 
 import java.util.HashMap;
 import java.util.HashSet;
@@ -18,6 +21,7 @@ public class MasterControls extends View {
     private final Paint paint, pressedPaint, textPaint;
     private Layout currentLayout;
     private OriginalTouchArt originalArt;
+    private boolean classicButtons;
     private String currentLayoutName;
     private final Map<Integer, Boolean> currentPressedIDs = new HashMap<>();
     private final Set<Integer> suppressedPointerIDs = new HashSet<>();
@@ -25,12 +29,17 @@ public class MasterControls extends View {
     private int cameraId = -1;
     private float cameraX = 0;
     private float cameraY = 0;
+    private float cameraStartX;
+    private float cameraStartY;
+    private boolean cameraTap;
+    private final int touchSlop;
     private int buttonSize = 100;
     private float geometryScale = 1f;
     private int activeControllerId = -1;
 
     public MasterControls(Context context, String layoutName) {
         super(context);
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 
         paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setColor(Color.RED);
@@ -60,11 +69,19 @@ public class MasterControls extends View {
         });
     }
 
+    private static boolean isBuiltInLayout(String name) {
+        return "MenuNavigation".equals(name) || "Gameplay".equals(name);
+    }
+
     private void applyLayout(String name) {
-        boolean menu = "MenuNavigation".equals(name);
-        if (menu || "Gameplay".equals(name)) {
-            if (originalArt == null) originalArt = new OriginalTouchArt(getContext());
-            setLayout(new OriginalTouchLayout(originalArt, menu));
+        if (isBuiltInLayout(name)) {
+            boolean menu = "MenuNavigation".equals(name);
+            if (classicButtons) {
+                setLayout(menu ? new MenuNavigation() : new Gameplay());
+            } else {
+                if (originalArt == null) originalArt = new OriginalTouchArt(getContext());
+                setLayout(new OriginalTouchLayout(originalArt, menu));
+            }
             return;
         }
         try {
@@ -84,6 +101,15 @@ public class MasterControls extends View {
     }
 
 
+
+    public void setButtonLook(boolean classic) {
+        post(() -> {
+            if (classicButtons == classic) return;
+            classicButtons = classic;
+            String name = currentLayoutName;
+            if (isBuiltInLayout(name)) applyLayout(name);
+        });
+    }
 
     public void setButtonSize(final int percent) {
         post(() -> {
@@ -109,6 +135,7 @@ public class MasterControls extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        cameraTap = false;
         updateGeometryScale();
     }
 
@@ -157,6 +184,13 @@ public class MasterControls extends View {
         }
         currentPressedIDs.clear();
         cameraId = -1;
+        cameraTap = false;
+    }
+
+    private boolean withinTapSlop(float x, float y) {
+        float dx = x - cameraStartX;
+        float dy = y - cameraStartY;
+        return dx * dx + dy * dy <= touchSlop * touchSlop;
     }
 
 
@@ -185,6 +219,7 @@ public class MasterControls extends View {
                     continue;
 
                 if (id == cameraId) {
+                    cameraTap = cameraTap && withinTapSlop(x, y);
                     float offsetX = x - cameraX;
                     float offsetY = y - cameraY;
 
@@ -214,22 +249,22 @@ public class MasterControls extends View {
                 if (currentLayout.handleTouch(action, x, y, id, width, height)) {
                     currentPressedIDs.put(id, true);
                 } else if (cameraId == -1) {
-
-
-
-
-
                     cameraId = id;
-                    cameraX = x;
-                    cameraY = y;
+                    cameraX = cameraStartX = x;
+                    cameraY = cameraStartY = y;
+                    cameraTap = true;
                     org.stjr.srb2.SRB2Game.nativeOnTouchDown(id, x, y);
                 }
-            } else if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_CANCEL) && !org.stjr.srb2.SRB2Game.nativeOnTouchUp(id, x, y)) {
-                if (currentPressedIDs.containsKey(id)) {
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+                boolean handled = org.stjr.srb2.SRB2Game.nativeOnTouchUp(id, x, y);
+                if (id == cameraId) {
+                    cameraId = -1;
+                    if (!handled && cameraTap && withinTapSlop(x, y) && width > 0 && height > 0)
+                        org.stjr.srb2.SRB2Game.nativeOnTouchTap(cameraStartX / width, cameraStartY / height);
+                    cameraTap = false;
+                } else if (!handled && currentPressedIDs.containsKey(id)) {
                     currentLayout.handleTouch(action, x, y, id, width, height);
                     currentPressedIDs.remove(id);
-                } else if (id == cameraId) {
-                    cameraId = -1;
                 }
             }
         }

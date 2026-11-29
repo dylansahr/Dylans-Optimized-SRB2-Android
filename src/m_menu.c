@@ -163,6 +163,11 @@ boolean fromlevelselect = false;
 static void M_MenuMouse_OnChange(void);
 #ifdef __ANDROID__
 static consvar_t cv_menumouse = CVAR_INIT("menumouse", "Off", CV_SAVE|CV_CALL, CV_OnOff, M_MenuMouse_OnChange);
+static void M_TouchButtonLook_OnChange(void);
+static CV_PossibleValue_t touchbuttonlook_cons_t[] = {{0, "Old"}, {1, "New"}, {0, NULL}};
+static consvar_t cv_touchbuttonlook = CVAR_INIT("touchbuttonlook", "Old", CV_SAVE|CV_CALL,
+	touchbuttonlook_cons_t, M_TouchButtonLook_OnChange);
+
 static void M_TouchButtonSize_OnChange(void);
 static CV_PossibleValue_t touchbuttonsize_cons_t[] = {{50, "MIN"}, {150, "MAX"}, {0, NULL}};
 static consvar_t cv_touchbuttonsize = CVAR_INIT("touchbuttonsize", "100", CV_SAVE|CV_CALL,
@@ -429,7 +434,12 @@ static void M_Addons(INT32 choice);
 static void M_AddonsOptions(INT32 choice);
 static patch_t *addonsp[NUM_EXT+5];
 
+#ifdef __ANDROID__
+#define addonmenusize 8
+static boolean addonsFolderSelected;
+#else
 #define addonmenusize 9 // number of items actually displayed in the addons menu view, formerly (2*numaddonsshown + 1)
+#endif
 #define numaddonsshown 4 // number of items to each side of the currently selected item, unless at top/bottom ends of directory
 
 static void M_DrawLevelPlatterHeader(INT32 y, const char *header, boolean headerhighlight, boolean allowlowercase);
@@ -1178,6 +1188,10 @@ static menuitem_t OP_MainMenu[] =
 
 	{IT_SUBMENU | IT_STRING, NULL, "Data Options...",      &OP_DataOptionsDef, 100},
 	{IT_SUBMENU | IT_STRING, NULL, "Cache Options...",     &OP_CacheOptionsDef, 120},
+#ifdef __ANDROID__
+	{IT_STRING | IT_CVAR, NULL, "Button Look", &cv_touchbuttonlook, 140},
+	{IT_STRING | IT_CVAR | IT_CV_SLIDER, NULL, "Button Size", &cv_touchbuttonsize, 150},
+#endif
 };
 
 static menuitem_t OP_P1ControlsMenu[] =
@@ -1187,8 +1201,7 @@ static menuitem_t OP_P1ControlsMenu[] =
 	{IT_SUBMENU | IT_STRING, NULL, "Mouse Options...", &OP_MouseOptionsDef, 20},
 	{IT_SUBMENU | IT_STRING, NULL, "Gamepad Options...", &OP_Joystick1Def, 30},
 #else
-	{IT_STRING | IT_CVAR | IT_CV_SLIDER, NULL, "Touch Button Size", &cv_touchbuttonsize, 20},
-	{IT_SUBMENU | IT_STRING, NULL, "Gamepad Options...", &OP_Joystick1Def, 30},
+	{IT_SUBMENU | IT_STRING, NULL, "Gamepad Options...", &OP_Joystick1Def, 20},
 #endif
 
 	{IT_SUBMENU | IT_STRING, NULL, "Camera Options...", &OP_CameraOptionsDef,	50},
@@ -1719,7 +1732,7 @@ static menuitem_t OP_CacheOptionsMenu[] =
 	{IT_STRING | IT_CVAR, NULL, "Retain Texture Cache",       &cv_glretaintextures,    12},
 #endif
 	{IT_STRING | IT_CVAR, NULL, "Precache Level Sounds",      &cv_precachelevelsounds,24},
-	{IT_STRING | IT_CVAR, NULL, "Persistent Checksum Cache", &cv_persistentmd5,       36},
+	{IT_STRING | IT_CVAR, NULL, "Persistent Cache", &cv_persistentmd5,       36},
 };
 
 static menuitem_t OP_ScreenshotOptionsMenu[] =
@@ -2758,22 +2771,25 @@ static void Newgametype_OnChange(void)
 
 static void M_UpdateScreenshotOptionsLayout(void)
 {
-	UINT16 screenshotcompression;
-	UINT16 movieheader;
-	UINT16 moviecapture;
+	const boolean screenshotcustom = cv_screenshot_option.value == 3;
+	const boolean moviecustom = cv_movie_option.value == 3;
+	const boolean bothcustom = screenshotcustom && moviecustom;
+	const UINT16 screenshotheader = bothcustom ? 12 : 16;
+	const UINT16 screenshotstorage = screenshotheader + 6;
+	const UINT16 screenshotcompression = screenshotstorage + (screenshotcustom ? 10 : 5);
+	const UINT16 movieheader = screenshotcompression + (bothcustom ? 11 : 12);
+	const UINT16 moviecapture = movieheader + (moviecustom ? 16 : 11);
 
-
-
-	screenshotcompression = (cv_screenshot_option.value == 3) ? 42 : 27;
+	OP_ScreenshotOptionsMenu[op_screenshot_header].alphaKey = screenshotheader;
+	OP_ScreenshotOptionsMenu[op_screenshot_storagelocation].alphaKey = screenshotstorage;
+	OP_ScreenshotOptionsMenu[op_screenshot_folder].alphaKey = screenshotstorage + 5;
 	OP_ScreenshotOptionsMenu[op_screenshot_png_compression].alphaKey = screenshotcompression;
 	OP_ScreenshotOptionsMenu[op_screenshot_resolution].alphaKey = screenshotcompression + 5;
 
-	movieheader = screenshotcompression + 12;
 	OP_ScreenshotOptionsMenu[op_movie_header].alphaKey = movieheader;
 	OP_ScreenshotOptionsMenu[op_movie_storagelocation].alphaKey = movieheader + 6;
 	OP_ScreenshotOptionsMenu[op_movie_folder].alphaKey = movieheader + 11;
 
-	moviecapture = movieheader + (cv_movie_option.value == 3 ? 26 : 11);
 	OP_ScreenshotOptionsMenu[op_screenshot_capture].alphaKey = moviecapture;
 	OP_ScreenshotOptionsMenu[op_movie_recording_fps].alphaKey = moviecapture + 5;
 	OP_ScreenshotOptionsMenu[op_movie_resolution].alphaKey = moviecapture + 10;
@@ -3580,6 +3596,11 @@ static void M_IgnoreLegacyTouchButtonLayout(void)
 {
 }
 
+static void M_TouchButtonLook_OnChange(void)
+{
+	JNI_SetTouchButtonLook(cv_touchbuttonlook.value != 0);
+}
+
 static void M_TouchButtonSize_OnChange(void)
 {
 	JNI_SetTouchButtonSize(cv_touchbuttonsize.value);
@@ -3752,7 +3773,8 @@ static void M_MenuMouseItem(INT32 item, INT32 x, INT32 y, INT32 h, boolean cente
   return;
  if (centered) left=x-width/2;
  else width=max(width, BASEVIDWIDTH-2*x+4);
- if ((entry->status & IT_TYPE) == IT_CVAR && (entry->status & IT_CVARTYPE) == IT_CV_STRING)
+ if ((entry->status & IT_TYPE) == IT_CVAR && (entry->status & IT_CVARTYPE) == IT_CV_STRING
+     && currentMenu != &OP_ScreenshotOptionsDef)
   h=24;
  M_MenuMouseAdd(item, (entry->status & IT_TYPE) == IT_KEYHANDLER ? 0 : KEY_ENTER,
   left, y-1, width, h+2, NULL, 0, 0, NULL);
@@ -4125,6 +4147,34 @@ static void M_PrevOpt(void)
 // (in other words -- stop bullshit happening by mashing buttons in fades)
 static boolean noFurtherInput = false;
 
+#ifdef __ANDROID__
+static const char addonsFolderLabel[] = "Open SRB2 Folder";
+enum { ADDONS_FOLDER_Y = 15, ADDONS_FOLDER_HEIGHT = 14 };
+
+static INT32 M_AddonsFolderWidth(void)
+{
+	return V_StringWidth(addonsFolderLabel, V_ALLOWLOWERCASE) + 24;
+}
+
+static void M_TapAddonsFolder(const event_t *tap)
+{
+	if (currentMenu != &MISC_AddonsDef)
+		return;
+
+	const INT32 scale = max(1, vid.dup);
+	const INT32 width = M_AddonsFolderWidth();
+	const INT32 left = (vid.width - BASEVIDWIDTH * scale) / 2 + (BASEVIDWIDTH - width) / 2 * scale;
+	const INT32 top = (vid.height - BASEVIDHEIGHT * scale) / 2 + ADDONS_FOLDER_Y * scale;
+	if (tap->x >= left && tap->x < left + width * scale
+		&& tap->y >= top && tap->y < top + ADDONS_FOLDER_HEIGHT * scale)
+	{
+		addonsFolderSelected = true;
+		noFurtherInput = true;
+		M_HandleAddons(KEY_ENTER);
+	}
+}
+#endif
+
 static void Command_Manual_f(void)
 {
 	if (modeattacking)
@@ -4182,6 +4232,13 @@ boolean M_Responder(event_t *ev)
 	}
 	else if (menuactive)
 	{
+#ifdef __ANDROID__
+		if (ev->type == ev_touchtap)
+		{
+			M_TapAddonsFolder(ev);
+			return true;
+		}
+#endif
 		if (M_MenuMouseInput(ev, &pointerkey)) return true;
 		if (ev->type == ev_keydown || ev->type == ev_text)
 		{
@@ -5006,6 +5063,7 @@ void M_RegisterEarlyMenuVariables(void)
 	CV_RegisterVar(&cv_menumouse);
 	CV_RegisterVar(&cv_menumousesound);
 #ifdef __ANDROID__
+	CV_RegisterVar(&cv_touchbuttonlook);
 	CV_RegisterVar(&cv_touchbuttonsize);
 	COM_AddCommand("touchbuttonlayout", M_IgnoreLegacyTouchButtonLayout, COM_LOCAL);
 #endif
@@ -5693,9 +5751,16 @@ static void M_DrawControlsDefMenu(void)
 
 #define scrollareaheight 72
 
+static INT32 M_OptionMenuLastRow(void)
+{
+	if (currentMenu == &OP_ScreenshotOptionsDef)
+		return BASEVIDHEIGHT - STRINGHEIGHT - 2;
+	return currentMenu->y + 2 * scrollareaheight;
+}
+
 static INT32 M_OptionMenuOrigin(void)
 {
-	const INT32 viewport = 2 * scrollareaheight + 1;
+	const INT32 viewport = M_OptionMenuLastRow() - currentMenu->y + 1;
 	INT32 first = 0, last = currentMenu->numitems - 1;
 
 	while (first < last && currentMenu->menuitems[first].status == IT_DISABLED)
@@ -5707,7 +5772,7 @@ static INT32 M_OptionMenuOrigin(void)
 	const INT32 bottom = 2 * currentMenu->menuitems[last].alphaKey;
 	const INT32 selected = 2 * currentMenu->menuitems[itemOn].alphaKey;
 	const INT32 range = max(0, bottom - top - viewport + 1);
-	const INT32 scroll = M_MenuScrollPosition(selected - top - scrollareaheight,
+	const INT32 scroll = M_MenuScrollPosition(selected - top - viewport / 2,
 		range, viewport, BASEVIDWIDTH - 9, currentMenu->y, viewport + STRINGHEIGHT, 24);
 	return currentMenu->y - top - scroll;
 }
@@ -5716,6 +5781,7 @@ static INT32 M_OptionMenuOrigin(void)
 static void M_DrawGenericScrollMenu(void)
 {
 	INT32 x, y, i, max, bottom, tempcentery, cursory = 0;
+	const INT32 lastrow = M_OptionMenuLastRow();
 
 	// DRAW MENU
 	x = currentMenu->x;
@@ -5737,14 +5803,14 @@ static void M_DrawGenericScrollMenu(void)
 
 	for (max = bottom; max > 0; max--)
 	{
-		if (currentMenu->menuitems[max-1].status != IT_DISABLED && currentMenu->menuitems[max-1].alphaKey*2 + tempcentery <= (currentMenu->y + 2*scrollareaheight))
+		if (currentMenu->menuitems[max-1].status != IT_DISABLED && currentMenu->menuitems[max-1].alphaKey*2 + tempcentery <= (lastrow))
 			break;
 	}
 
 	if (i)
 		V_DrawString(currentMenu->x - 20, currentMenu->y, V_YELLOWMAP, "\x1A"); // up arrow
 	if (max != bottom)
-		V_DrawString(currentMenu->x - 20, currentMenu->y + 2*scrollareaheight, V_YELLOWMAP, "\x1B"); // down arrow
+		V_DrawString(currentMenu->x - 20, lastrow, V_YELLOWMAP, "\x1B"); // down arrow
 
 	// draw title (or big pic)
 	M_DrawMenuTitle();
@@ -5788,8 +5854,21 @@ static void M_DrawGenericScrollMenu(void)
 							case IT_CV_INVISSLIDER: // monitor toggles use this
 								break;
 							case IT_CV_STRING:
+								if (currentMenu == &OP_ScreenshotOptionsDef)
+								{
+									const INT32 fieldx = x + V_StringWidth(currentMenu->menuitems[i].text, 0) + 8;
+									const INT32 fieldwidth = BASEVIDWIDTH - x - fieldx;
+									const char *value = cv->string;
+									while (*value && V_ThinStringWidth(value, V_ALLOWLOWERCASE) > fieldwidth - 12)
+										value++;
+									V_DrawFill(fieldx, y - 1, fieldwidth, STRINGHEIGHT + 2, 159);
+									V_DrawThinString(fieldx + 4, y, V_ALLOWLOWERCASE, value);
+									if (skullAnimCounter < 4 && i == itemOn)
+										V_DrawThinString(fieldx + 4 + V_ThinStringWidth(value, V_ALLOWLOWERCASE), y, 0, "_");
+									break;
+								}
 #if 1
-								if (y + 12 > (currentMenu->y + 2*scrollareaheight))
+								if (y + 12 > (lastrow))
 									break;
 								M_DrawTextBox(x, y + 4, MAXSTRINGLENGTH, 1);
 								V_DrawString(x + 8, y + 12, V_ALLOWLOWERCASE, cv->string);
@@ -7475,9 +7554,20 @@ static void M_Addons(INT32 choice)
 
 	M_LoadAddonsPatches();
 
+#ifdef __ANDROID__
+	addonsFolderSelected = false;
+#endif
 	MISC_AddonsDef.prevMenu = currentMenu;
 	M_SetupNextMenu(&MISC_AddonsDef);
 }
+
+#ifdef __ANDROID__
+void M_RefreshAndroidAddons(void)
+{
+	if (menuactive && currentMenu == &MISC_AddonsDef)
+		refreshdirmenu |= REFRESHDIR_NORMAL;
+}
+#endif
 
 #ifdef ENFORCE_WAD_LIMIT
 #define width 4
@@ -7602,8 +7692,13 @@ static boolean M_AddonsRefresh(void)
 
 static void M_MenuMouseAddon(INT32 selected, INT32 depth)
 {
- if (depth >= 0 && (size_t)depth == menudepthleft && selected >= 0 && (size_t)selected < sizedirmenu)
-  dir_on[menudepthleft]=(size_t)selected;
+	if (depth < 0 || (size_t)depth != menudepthleft)
+		return;
+#ifdef __ANDROID__
+	addonsFolderSelected = (selected == -1);
+#endif
+	if (selected >= 0 && (size_t)selected < sizedirmenu)
+		dir_on[menudepthleft] = (size_t)selected;
 }
 
 static void M_DrawAddons(void)
@@ -7645,6 +7740,19 @@ static void M_DrawAddons(void)
 	// DRAW MENU
 	x = currentMenu->x;
 	y = currentMenu->y + 1;
+
+#ifdef __ANDROID__
+	{
+		const INT32 width = M_AddonsFolderWidth();
+		const INT32 left = (BASEVIDWIDTH - width) / 2;
+		V_DrawFill(left, ADDONS_FOLDER_Y, width, ADDONS_FOLDER_HEIGHT, addonsFolderSelected ? 31 : 159);
+		V_DrawCenteredString(BASEVIDWIDTH/2, ADDONS_FOLDER_Y + 3,
+			V_ALLOWLOWERCASE | (addonsFolderSelected ? V_YELLOWMAP : 0), addonsFolderLabel);
+		M_MenuMouseAdd(0, KEY_ENTER, left, ADDONS_FOLDER_Y, width, ADDONS_FOLDER_HEIGHT,
+			M_MenuMouseAddon, -1, menudepthleft, NULL);
+		y += 16;
+	}
+#endif
 
 	hilicol = 0; // white
 
@@ -7694,7 +7802,11 @@ static void M_DrawAddons(void)
 				V_DrawSmallScaledPatch(x-(16+4), y, 0, addonsp[(type & ~EXT_LOADED)]);
 
 			// draw selection box for the item currently selected
-			if ((size_t)i == dir_on[menudepthleft])
+			if ((size_t)i == dir_on[menudepthleft]
+#ifdef __ANDROID__
+				&& !addonsFolderSelected
+#endif
+			)
 			{
 				V_DrawFixedPatch((x-(16+4))<<FRACBITS, (y)<<FRACBITS, FRACUNIT/2, 0, addonsp[NUM_EXT+1], flashcol);
 				flags = V_ALLOWLOWERCASE|highlightflags;
@@ -7791,9 +7903,29 @@ static void M_HandleAddons(INT32 choice)
 {
 	boolean exitmenu = false; // exit to previous menu
 
+#ifdef __ANDROID__
+	if (addonsFolderSelected && choice == KEY_ENTER)
+	{
+		S_StartSound(NULL, sfx_menu1);
+		if (!JNI_OpenGameFolder())
+			M_StartMessage("Could not open the SRB2 folder.\n\n(Press a key)", NULL, MM_NOTHING);
+		return;
+	}
+	if (addonsFolderSelected && (choice == KEY_UPARROW || choice == KEY_DOWNARROW))
+	{
+		addonsFolderSelected = false;
+		dir_on[menudepthleft] = (choice == KEY_UPARROW) ? sizedirmenu - 1 : 0;
+		S_StartSound(NULL, sfx_menu1);
+		return;
+	}
+#endif
+
 	if (M_ChangeStringAddons(choice))
 	{
 		char *tempname = NULL;
+#ifdef __ANDROID__
+		addonsFolderSelected = false;
+#endif
 		if (dirmenu && dirmenu[dir_on[menudepthleft]])
 			tempname = Z_StrDup(dirmenu[dir_on[menudepthleft]]+DIR_STRING); // don't need to I_Error if can't make - not important, just QoL
 #if 0 // much slower
@@ -7813,19 +7945,30 @@ static void M_HandleAddons(INT32 choice)
 			if (dir_on[menudepthleft] < sizedirmenu-1)
 				dir_on[menudepthleft]++;
 			else if (dir_on[menudepthleft] == sizedirmenu-1)
+#ifdef __ANDROID__
+				addonsFolderSelected = true;
+#else
 				dir_on[menudepthleft] = 0;
+#endif
 			S_StartSound(NULL, sfx_menu1);
 			break;
 		case KEY_UPARROW:
 			if (dir_on[menudepthleft])
 				dir_on[menudepthleft]--;
 			else if (!dir_on[menudepthleft])
+#ifdef __ANDROID__
+				addonsFolderSelected = true;
+#else
 				dir_on[menudepthleft] = sizedirmenu-1;
+#endif
 			S_StartSound(NULL, sfx_menu1);
 			break;
 		case KEY_PGDN:
 			{
 				UINT8 i;
+#ifdef __ANDROID__
+				addonsFolderSelected = false;
+#endif
 				for (i = numaddonsshown; i && (dir_on[menudepthleft] < sizedirmenu-1); i--)
 					dir_on[menudepthleft]++;
 			}
@@ -7834,6 +7977,9 @@ static void M_HandleAddons(INT32 choice)
 		case KEY_PGUP:
 			{
 				UINT8 i;
+#ifdef __ANDROID__
+				addonsFolderSelected = false;
+#endif
 				for (i = numaddonsshown; i && (dir_on[menudepthleft]); i--)
 					dir_on[menudepthleft]--;
 			}
@@ -15664,7 +15810,7 @@ static void M_DrawScreenshotMenu(void)
 		const INT32 y = currentMenu->menuitems[item].alphaKey*2 + tempcentery;
 		INT32 divisor = 1;
 
-		if (y < currentMenu->y || y > currentMenu->y + 2*scrollareaheight)
+		if (y < currentMenu->y || y > M_OptionMenuLastRow())
 			continue;
 
 		V_DrawRightAlignedString(BASEVIDWIDTH - currentMenu->x, y, V_YELLOWMAP,
@@ -15680,7 +15826,7 @@ static void M_DrawScreenshotMenu(void)
 
 
 
-		if (y >= currentMenu->y && y <= currentMenu->y + 2*scrollareaheight)
+		if (y >= currentMenu->y && y <= M_OptionMenuLastRow())
 			V_DrawRightAlignedString(BASEVIDWIDTH - currentMenu->x, y, V_REDMAP, "Yes");
 	}
 #endif
