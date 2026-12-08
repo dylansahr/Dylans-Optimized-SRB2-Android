@@ -1,4 +1,4 @@
-Dylan's Optimized SRB2 Build V1.7.0 for Android
+Dylan's Optimized SRB2 Build V1.7.1 for Android
 
 Use JDK 17, Android SDK Platform 36, Build Tools 35.0.0 and NDK 28.0.13004108.
 Set JAVA_HOME and ANDROID_HOME to the installed tools.

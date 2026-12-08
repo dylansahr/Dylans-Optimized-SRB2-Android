@@ -69,11 +69,11 @@ try {
         if ($Offline) { $args += '--offline' }
         & "$project/gradlew.bat" @args
         if ($LASTEXITCODE -ne 0) { throw "Android build failed for $($target.Abi)." }
-        $apk = Join-Path $project "app/build/outputs/apk/gameFull/release/srb2-optimized-android-$($target.Tag)-v170-gameFull-release.apk"
+        $apk = Join-Path $project "app/build/outputs/apk/gameFull/release/srb2-optimized-android-$($target.Tag)-v171-gameFull-release.apk"
         $destination = Join-Path $OutputDirectory "SRB2-Android-$($target.Tag)-full.apk"
         Copy-Item -LiteralPath $apk -Destination $destination -Force
         $meta = & "$env:ANDROID_HOME/build-tools/35.0.0/aapt.exe" dump badging $destination
-        if ($LASTEXITCODE -ne 0 -or !($meta -match "name='org.srb2.optimized' versionCode='510170'") -or
+        if ($LASTEXITCODE -ne 0 -or !($meta -match "name='org.srb2.optimized' versionCode='510171'") -or
             !($meta -match "native-code: '$($target.Abi)'")) { throw "Unexpected APK identity: $destination" }
         & "$env:ANDROID_HOME/build-tools/35.0.0/apksigner.bat" verify $destination
         if ($LASTEXITCODE -ne 0) { throw "Signature verification failed: $destination" }
