@@ -45,10 +45,6 @@
 #include "lua_hud.h"
 #include "lua_hook.h"
 
-#ifdef __ANDROID__
-#include "jni_android.h"
-#endif
-
 // Stage of animation:
 // 0 = text, 1 = art screen
 INT32 finalecount;
@@ -924,9 +920,13 @@ void F_IntroTicker(void)
 
 					I_OsPolling();
 					I_UpdateNoBlit();
+#ifdef HAVE_THREADS
 					I_lock_mutex(&m_menu_mutex);
+#endif
 					M_Drawer(); // menu is drawn even on top of wipes
+#ifdef HAVE_THREADS
 					I_unlock_mutex(m_menu_mutex);
+#endif
 					I_FinishUpdate(); // Update the screen with the image Tails 06-19-2001
 
 					if (moviemode) // make sure we save frames for the white hold too
@@ -1043,23 +1043,6 @@ static const char *credits[] = {
 	"\1Sonic Robo Blast 2",
 	"\1Credits",
 	"",
-	"\1Android Port",
-	"Saxashitter",
-    "	Director, Programmer",
-	"	Made controls frontend, bugfixer",
-	"romoney5",
-    "	Programmer",
-	"	Fixed game code, bugfixer",
-	"\1Port Contributors",
-	"sanicblock",
-    "	Artist",
-	"TwoTailedHero",
-	"	Absolutely nothing",
-	"\1Inspired by",
-	"Lactozilla",
-	"bitten2up",
-	"StarManiaKG",
-	"edotdot",
 	"\1Game Design",
 	"Sonic Team Junior",
 	"\"SSNTails\"",
@@ -2438,12 +2421,14 @@ void F_StartTitleScreen(void)
 
 	if (gamestate != GS_TITLESCREEN && gamestate != GS_WAITINGPLAYERS)
 	{
-		ttuser_count = 0;
-		ttloaded[0] = ttloaded[1] = ttloaded[2] = ttloaded[3] = ttloaded[4] = ttloaded[5] = false;
-		testttscale = activettscale = sonic_idle_start = tails_idle_start = knux_idle_start = sonic_idle_end = tails_idle_end = knux_idle_end = 0;
-		sonic_blink = sonic_blink_twice = tails_blink = tails_blink_twice = knux_blink  = knux_blink_twice = false;
+		ttuser_count =\
+		 ttloaded[0] = ttloaded[1] = ttloaded[2] = ttloaded[3] = ttloaded[4] = ttloaded[5] =\
+		 testttscale = activettscale =\
+		 sonic_blink = sonic_blink_twice = sonic_idle_start = sonic_idle_end =\
+		 tails_blink = tails_blink_twice = tails_idle_start = tails_idle_end =\
+		 knux_blink  = knux_blink_twice  = knux_idle_start  = knux_idle_end  = 0;
 
-		sonic_blinked_already = tails_blinked_already = knux_blinked_already = true; // don't blink on the first idle cycle
+		sonic_blinked_already = tails_blinked_already = knux_blinked_already = 1; // don't blink on the first idle cycle
 
 		if (curttmode == TTMODE_ALACROIX)
 			finalecount = -3; // hack so that frames don't advance during the entry wipe

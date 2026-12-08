@@ -28,3 +28,5 @@
 #Appveyor
 /appveyor.yml -crlf -whitespace
 # Other
+
+/android/gradlew text eol=lf

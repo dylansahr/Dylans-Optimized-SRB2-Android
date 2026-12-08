@@ -24,6 +24,12 @@ public class ButtonRectangle extends Button {
     }
 
     @Override
+    float halfWidth(int width) { return (width * widthScaleX + widthOffsetX * geometryScale) / 2f; }
+
+    @Override
+    float halfHeight(int height) { return (height * heightScaleY + heightOffsetY * geometryScale) / 2f; }
+
+    @Override
     public boolean isPointInside(float x, float y, int screenWidth, int screenHeight) {
         float[] pos = getXYPosition(screenWidth, screenHeight);
         float[] dim = getXYDimensions(screenWidth, screenHeight);

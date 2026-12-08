@@ -11,7 +11,6 @@
 
 #include "lua.h"
 
-#include "lauxlib.h"
 #include "ldebug.h"
 #include "ldo.h"
 #include "lfunc.h"
@@ -165,8 +164,14 @@ static int traversetable (global_State *g, Table *h) {
     markobject(g, h->metatable);
   mode = gfasttm(g, h->metatable, TM_MODE);
   if (mode && ttisstring(mode)) {  /* is there a weak mode? */
-    weakkey = (luaL_strchr(svalue(mode), 'k') != NULL);
-    weakvalue = (luaL_strchr(svalue(mode), 'v') != NULL);
+    const char *flags = svalue(mode);
+    size_t len = tsvalue(mode)->len;
+    size_t flag;
+    /* Lua stores these bytes after the TString header. */
+    for (flag = 0; flag < len && flags[flag] != '\0'; flag++) {
+      weakkey |= flags[flag] == 'k';
+      weakvalue |= flags[flag] == 'v';
+    }
     if (weakkey || weakvalue) {  /* is really weak? */
       h->marked &= ~(KEYWEAK | VALUEWEAK);  /* clear bits */
       h->marked |= cast_byte((weakkey << KEYWEAKBIT) |

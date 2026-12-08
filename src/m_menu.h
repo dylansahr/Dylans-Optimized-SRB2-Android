@@ -136,6 +136,9 @@ typedef enum
 
 	MN_SPECIAL,
 	MN_OP_CACHE,
+	MN_OP_VULKAN,
+	MN_OP_SOFTWARE,
+	MN_OP_MODELS,
 	NUMMENUTYPES,
 } menutype_t; // up to 63; MN_SPECIAL = 53
 #define MTREE2(a,b) (a | (b<<MENUBITS))
@@ -194,9 +197,6 @@ boolean M_Responder(event_t *ev);
 
 // Called by main loop, only used for menu (skull cursor) animation.
 void M_Ticker(void);
-#ifdef __ANDROID__
-void M_RefreshAndroidAddons(void);
-#endif
 
 // Called by main loop, draws the menus directly into the screen buffer.
 void M_Drawer(void);
@@ -263,7 +263,6 @@ boolean M_CanShowLevelInList(INT32 mapnum, INT32 gt);
 #define IT_KEYHANDLER        4     // call with the key in param
 #define IT_SUBMENU           6     // go to sub menu
 #define IT_CVAR              8     // handle as a cvar
-#define IT_KEYHANDLER_NOKB  10
 #define IT_PAIR             11     // no handling, define both sides of text
 #define IT_MSGHANDLER       12     // same as key but with event and sometime can handle y/n key (special for message)
 
@@ -359,13 +358,19 @@ void M_SetupNextMenu(menu_t *menudef);
 void M_ClearMenus(boolean callexitmenufunc);
 
 // Maybe this goes here????? Who knows.
+boolean M_ControlBindingActive(void);
 boolean M_MouseNeeded(void);
 boolean M_MenuMouseActive(void);
 boolean M_MenuMouseVisible(void);
+boolean M_CharacterDragActive(void);
+void M_CancelMenuMouseDrag(void);
 void M_DrawConnectionBack(void);
+void M_ServerRetryMessage(const char *message, const char *address);
 boolean M_ConnectionMouseAbort(const event_t *ev);
 
+#ifdef HAVE_THREADS
 extern I_mutex m_menu_mutex;
+#endif
 
 extern menu_t *currentMenu;
 

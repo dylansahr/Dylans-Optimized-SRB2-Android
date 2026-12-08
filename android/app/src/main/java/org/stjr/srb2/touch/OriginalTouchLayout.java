@@ -16,22 +16,23 @@ final class OriginalTouchLayout extends Layout {
     private static final int PRESSED_COLOR = Color.rgb(224, 32, 24);
 
     OriginalTouchLayout(OriginalTouchArt art, boolean menu) {
+        Bitmap console = art != null ? art.console : null;
         OriginalJoystick stick = new OriginalJoystick(art, menu);
         if (menu) {
             stick.setDirectionalAutoRepeat(true);
             buttons = new Button[]{
                 stick,
                 new OriginalButton(art, 1, 0, -75, 75, 108, 108, "SELECT",
-                        KeyEvent.KEYCODE_ENTER, art.confirm),
+                        KeyEvent.KEYCODE_ENTER, art != null ? art.confirm : null),
                 new OriginalButton(art, 0, 0, 75, 75, 108, 108, "BACK",
-                        KeyEvent.KEYCODE_ESCAPE, art.back),
+                        KeyEvent.KEYCODE_ESCAPE, art != null ? art.back : null),
                 new OriginalButton(art, 1, 0, -75, 195, 92, 92, "CONSOLE",
-                        KeyEvent.KEYCODE_GRAVE, art.console),
+                        KeyEvent.KEYCODE_GRAVE, console),
                 new OriginalButton(art, 1, 0, -75, 291, 92, 72, "CHAT",
                         KeyEvent.KEYCODE_T, null),
             };
         } else {
-            buttons = new Button[]{
+           buttons = new Button[]{
                 stick,
                 new OriginalButton(art, 1, 1, -124, -163, 132, 132, "JUMP",
                         KeyEvent.KEYCODE_SPACE, null),
@@ -44,8 +45,9 @@ final class OriginalTouchLayout extends Layout {
                 new OriginalButton(art, 1, 0, -79, 165, 88, 68, "CHAT",
                         KeyEvent.KEYCODE_T, null),
                 new OriginalButton(art, 1, 0, -79, 257, 88, 88, "CONSOLE",
-                        KeyEvent.KEYCODE_GRAVE, art.console),
+                        KeyEvent.KEYCODE_GRAVE, console),
             };
+            buttons = TouchLayoutEditor.configureGameplayButtons(art, buttons);
         }
     }
 
@@ -90,7 +92,7 @@ final class OriginalTouchLayout extends Layout {
         @Override
         public void draw(Canvas canvas, Paint outline, Paint pressed, Paint text) {
             if (!visible) return;
-            if (art.backing == null || art.cursor == null) {
+            if (art == null || art.backing == null || art.cursor == null) {
                 super.draw(canvas, outline, pressed, text);
                 return;
             }
@@ -107,7 +109,7 @@ final class OriginalTouchLayout extends Layout {
         }
     }
 
-    private static final class OriginalButton extends ButtonRectangle {
+    static final class OriginalButton extends ButtonRectangle {
         private final OriginalTouchArt art;
         private final Bitmap icon;
         private final Paint drawPaint = new Paint();
@@ -127,6 +129,13 @@ final class OriginalTouchLayout extends Layout {
             float[] dims = getXYDimensions(canvas.getWidth(), canvas.getHeight());
             float left = pos[0] - dims[0] / 2, right = pos[0] + dims[0] / 2;
             float top = pos[1] - dims[1] / 2, bottom = pos[1] + dims[1] / 2;
+            if (art == null) {
+                bounds.set(left, top, right, bottom);
+                float radius = Math.min(dims[0], dims[1]) / 2;
+                canvas.drawRoundRect(bounds, radius, radius, inputDown ? pressed : outline);
+                drawLabel(canvas, text, pos[0], pos[1], dims[0], 30);
+                return;
+            }
             float shadow = 3 * geometryScale;
             float offset = inputDown ? shadow : 0;
             if (icon != null) {
@@ -145,10 +154,10 @@ final class OriginalTouchLayout extends Layout {
 
             int glyphWidth = 0;
             for (int i = 0; i < name.length(); i++) {
-                Bitmap glyph = art.letters[name.charAt(i) - 'A'];
+                int letter = name.charAt(i) - 'A';
+                Bitmap glyph = letter >= 0 && letter < art.letters.length ? art.letters[letter] : null;
                 if (glyph == null) {
-                    float baseline = pos[1] + offset - (text.ascent() + text.descent()) / 2;
-                    canvas.drawText(name, pos[0], baseline, text);
+                    drawLabel(canvas, text, pos[0], pos[1] + offset, dims[0], 28);
                     return;
                 }
                 glyphWidth += glyph.getWidth() + 1;
@@ -163,6 +172,18 @@ final class OriginalTouchLayout extends Layout {
                 canvas.drawBitmap(glyph, null, bounds, drawPaint);
                 x += (glyph.getWidth() + 1) * scale;
             }
+        }
+
+        private void drawLabel(Canvas canvas, Paint text, float x, float y, float width, float size) {
+            float originalSize = text.getTextSize();
+            text.setTextSize(size * geometryScale);
+            float availableWidth = width - 8 * geometryScale;
+            float textWidth = text.measureText(name);
+            if (textWidth > availableWidth)
+                text.setTextSize(text.getTextSize() * availableWidth / textWidth);
+            float baseline = y - (text.ascent() + text.descent()) / 2;
+            canvas.drawText(name, x, baseline, text);
+            text.setTextSize(originalSize);
         }
     }
 }

@@ -35,6 +35,7 @@ add_executable(SRB2SDL2 MACOSX_BUNDLE WIN32
 	m_menu.c
 	m_misc.c
 	m_perfstats.c
+	m_inputlatency.c
 	m_hostguard.c
 	m_random.c
 	m_tokenizer.c
@@ -145,7 +146,7 @@ if("${CMAKE_COMPILER_IS_GNUCC}" AND "${CMAKE_SYSTEM_NAME}" MATCHES "Windows")
 	endif()
 endif()
 
-target_compile_features(SRB2SDL2 PRIVATE c_std_23 cxx_std_17)
+target_compile_features(SRB2SDL2 PRIVATE c_std_11 cxx_std_17)
 
 ### Configuration
 set(SRB2_CONFIG_DEV_BUILD OFF CACHE BOOL
@@ -193,6 +194,9 @@ if("${SRB2_CONFIG_USE_GME}")
 endif()
 
 target_compile_definitions(SRB2SDL2 PRIVATE -D_LARGEFILE64_SOURCE)
+
+set(SRB2_HAVE_THREADS ON)
+target_compile_definitions(SRB2SDL2 PRIVATE -DHAVE_THREADS)
 
 if("${SRB2_CONFIG_HWRENDER}")
 	target_compile_definitions(SRB2SDL2 PRIVATE -DHWRENDER)
@@ -463,13 +467,8 @@ else()
 endif()
 
 if(TARGET miniupnpc::miniupnpc)
-	if("${VCPKG_TARGET_TRIPLET}" MATCHES "-mingw-static$")
-		target_compile_definitions(SRB2SDL2 PRIVATE -DHAVE_MINIUPNPC -DMINIUPNP_STATICLIB)
-		target_link_libraries(SRB2SDL2 PRIVATE miniupnpc::miniupnpc -liphlpapi)
-	else()
-		target_compile_definitions(SRB2SDL2 PRIVATE -DHAVE_MINIUPNPC)
-		target_link_libraries(SRB2SDL2 PRIVATE miniupnpc::miniupnpc)
-	endif()
+	target_compile_definitions(SRB2SDL2 PRIVATE -DHAVE_MINIUPNPC)
+	target_link_libraries(SRB2SDL2 PRIVATE miniupnpc::miniupnpc)
 	message(STATUS "miniupnpc Found")
 else()
 	message(STATUS "No miniupnpc Found")

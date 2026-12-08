@@ -29,9 +29,6 @@ typedef enum
 	ev_mouse2,
 	ev_joystick2,
 	ev_mouseabsolute,
-#ifdef __ANDROID__
-	ev_touchtap,
-#endif
 } evtype_t;
 
 // Event structure.

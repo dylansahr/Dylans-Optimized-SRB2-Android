@@ -21,7 +21,9 @@ LOCAL_SRC_FILES :=\
 	pngwtran.c \
 	pngwutil.c
 
-#LOCAL_SHARED_LIBRARIES := -lz
+ifneq ($(filter arm64-v8a armeabi-v7a,$(TARGET_ARCH_ABI)),)
+LOCAL_SRC_FILES += arm/arm_init.c arm/filter_neon_intrinsics.c arm/palette_neon_intrinsics.c
+endif
 LOCAL_EXPORT_C_INCLUDES := $(LOCAL_PATH)/.
 
 #include $(BUILD_SHARED_LIBRARY)

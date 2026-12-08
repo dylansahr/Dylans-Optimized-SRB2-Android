@@ -16,10 +16,6 @@
 ///
 ///        code shamelessly inspired by the QuakeC sources, thanks Id :)
 
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-#endif
-
 #include "doomdef.h"
 #include "doomstat.h"
 #include "command.h"
@@ -99,13 +95,13 @@ static boolean joyaxis2_default = false;
 static INT32 joyaxis_count = 0;
 static INT32 joyaxis2_count = 0;
 
-#define COM_BUF_SIZE (32<<10) // command buffer size
 #define MAX_ALIAS_RECURSION 100 // max recursion allowed for aliases
 
 static INT32 com_wait; // one command per frame (for cmd sequences)
 static UINT16 com_bufexecute_depth;
 
 boolean com_sudo = false;
+static boolean sudo_in_multiplayer;
 
 // command aliases
 //
@@ -297,11 +293,7 @@ void COM_BufExecute(void)
 
 /** Executes a string immediately.  Used for skirting around WAIT commands.
   */
-void
-#ifdef __EMSCRIPTEN__
-EMSCRIPTEN_KEEPALIVE
-#endif
-COM_ImmedExecute(const char *ptext)
+void COM_ImmedExecute(const char *ptext)
 {
 	size_t i = 0, j = 0;
 	char line[1024] = "";
@@ -1180,8 +1172,15 @@ static void COM_Add_f(void)
 		CV_AddValue(cvar, atoi(COM_Argv(2)));
 }
 
+boolean COM_InMultiplayer(void)
+{
+	return netgame || multiplayer || sudo_in_multiplayer;
+}
+
 static void COM_Sudo_f(void)
 {
+	const boolean previous_sudo = com_sudo;
+	const boolean previous_sudo_in_multiplayer = sudo_in_multiplayer;
 	boolean mp = multiplayer;
 	boolean ng = netgame;
 	boolean dp = devparm;
@@ -1198,6 +1197,7 @@ static void COM_Sudo_f(void)
 	cmd_is_devmode = !stricmp(com_argv[0], "devmode");
 
 	com_sudo = true;
+	sudo_in_multiplayer = COM_InMultiplayer();
 	multiplayer = netgame = false;
 	if (!cmd_is_devmode)
 		devparm = true;
@@ -1216,7 +1216,8 @@ static void COM_Sudo_f(void)
 	if (!found_cmd && !CV_Command() && con_destlines)
 		CONS_Printf(M_GetText("Unknown command '%s'\n"), COM_Argv(0));
 	
-	com_sudo = false;
+	com_sudo = previous_sudo;
+	sudo_in_multiplayer = previous_sudo_in_multiplayer;
 	multiplayer = mp;
 	netgame = ng;
 	if (!cmd_is_devmode)
@@ -1578,15 +1579,6 @@ static void Setvalue(consvar_t *var, const char *valstr, boolean stealth)
 
 	if (var == &cv_netlowlatency && (!stricmp(valstr, "Maximum") || !strcmp(valstr, "3")))
 		valstr = var->defaultvalue;
-#ifdef __ANDROID__
-	if (!stricmp(var->name, "touchbuttonlook"))
-	{
-		if (!stricmp(valstr, "Original"))
-			valstr = "Old";
-		else if (!stricmp(valstr, "Classic") || !stricmp(valstr, "Outlined"))
-			valstr = "New";
-	}
-#endif
 
 	// raise 'can change' code
 	LUA_CVarChanged(var); // let consolelib know what cvar this is.

@@ -110,7 +110,7 @@ void NDKCrashHandler_ReportSignal(const char *sigmsg, int signum)
 	const char *storage_path;
 	INT32 i;
 
-	storage_path = I_SharedStorageLocation();
+	storage_path = JNI_SharedStorage;
 	if (!storage_path)
 		return;
 

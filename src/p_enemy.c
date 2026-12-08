@@ -7945,10 +7945,10 @@ void A_GuardChase(mobj_t *actor)
 	// Now that we've moved, its time for our shield to move!
 	// Otherwise it'll never act as a proper overlay.
 	if (actor->tracer && actor->tracer->state
-	&& actor->tracer->state->action)
+	&& actor->tracer->state->action.acp1)
 	{
 		var1 = actor->tracer->state->var1, var2 = actor->tracer->state->var2;
-		actor->tracer->state->action(actor->tracer);
+		actor->tracer->state->action.acp1(actor->tracer);
 	}
 }
 
@@ -8085,7 +8085,7 @@ void A_Boss1Spikeballs(mobj_t *actor)
 
 	S_StartSound(ball, ball->info->seesound);
 	var1 = ball->state->var1, var2 = ball->state->var2;
-	ball->state->action(ball);
+	ball->state->action.acp1(ball);
 }
 
 // Function: A_Boss3TakeDamage
@@ -9458,9 +9458,9 @@ void A_DualAction(mobj_t *actor)
 	CONS_Debug(DBG_GAMELOGIC, "A_DualAction called from object type %d, var1: %d, var2: %d\n", actor->type, locvar1, locvar2);
 
 	if (locvar1 >= S_NULL && locvar1 < NUMSTATES)
-		firstaction = states[locvar1].action;
+		firstaction = states[locvar1].action.acp1;
 	if (locvar2 >= S_NULL && locvar2 < NUMSTATES)
-		secondaction = states[locvar2].action;
+		secondaction = states[locvar2].action.acp1;
 
 	if (firstaction)
 	{
@@ -9559,7 +9559,7 @@ void A_RemoteAction(mobj_t *actor)
 	// if -1 or anything else, just use the target.
 
 	if (actor->target && locvar2 >= S_NULL && locvar2 < NUMSTATES
-		&& states[locvar2].action)
+		&& states[locvar2].action.acp1)
 	{
 		// Steal the var1 and var2 from "locvar2"
 		var1 = states[locvar2].var1;
@@ -9568,7 +9568,7 @@ void A_RemoteAction(mobj_t *actor)
 
 		CONS_Debug(DBG_GAMELOGIC, "A_RemoteAction: Calling action on %p\n"
 				"var1 is %d\nvar2 is %d\n", actor->target, var1, var2);
-		states[locvar2].action(actor->target);
+		states[locvar2].action.acp1(actor->target);
 	}
 
 	P_SetTarget(&actor->target, originaltarget); // Restore the original target.
@@ -10706,7 +10706,7 @@ void A_CusValAction(mobj_t *actor)
 	if (LUA_CallAction(A_CUSVALACTION, actor))
 		return;
 
-	if (locvar1 < S_NULL || locvar1 >= NUMSTATES || !states[locvar1].action)
+	if (locvar1 < S_NULL || locvar1 >= NUMSTATES || !states[locvar1].action.acp1)
 	{
 		CONS_Debug(DBG_GAMELOGIC, "A_CusValAction: State %d has no callable action; skipped.\n", locvar1);
 		return;
@@ -10744,7 +10744,7 @@ void A_CusValAction(mobj_t *actor)
 	}
 
 	astate = &states[locvar1];
-	states[locvar1].action(actor);
+	states[locvar1].action.acp1(actor);
 }
 
 // Function: A_ForceStop

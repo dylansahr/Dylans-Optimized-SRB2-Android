@@ -12,13 +12,13 @@ android {
     compileSdkVersion 36
     defaultConfig {
         if (buildAsApplication) {
-            applicationId "org.srb2.optimized"
+            applicationId (project.hasProperty("portSmokeTest") ? "org.srb2.optimized.porttest" : "org.srb2.optimized")
         }
 
         minSdkVersion 21
         targetSdkVersion 36
-        versionCode 510161
-        versionName "1.6.1"
+        versionCode 510170
+        versionName "1.7.0"
         externalNativeBuild {
             ndkBuild {
 
@@ -45,7 +45,8 @@ android {
                             'zones.pk3',
                             'characters.pk3',
                             'patch.pk3',
-                            'music.pk3']
+                            'music.pk3',
+                            'official-models-v2215.pk3']
                     ))
                 }
             }
@@ -108,7 +109,7 @@ android {
     lint {
         abortOnError false
     }
-    ndkVersion '28.0.12433566 rc1'
+    ndkVersion '28.0.13004108'
     preBuild.dependsOn generateCompTime
 
     if (!project.hasProperty('EXCLUDE_NATIVE_LIBS')) {
@@ -137,5 +138,6 @@ android {
 }
 
 dependencies {
+    implementation files('jni/SDL/core/classes.jar')
     implementation fileTree(include: ['*.jar'], dir: 'libs')
 }

@@ -11,9 +11,10 @@
 
 
 #include "jni_android.h"
-#include "SDL.h"
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_system.h>
 #include "../../../../src/screen.h"
-#include "../../../../src/i_video.h"
+#include "../../../../src/g_input.h"
 #include "../../../../src/w_wad.h"
 #include "../../../../src/z_zone.h"
 #include "../../../../src/lua_script.h"
@@ -25,6 +26,8 @@ static JavaVM *jvm = NULL;
 static JNIEnv *jniEnv = NULL;
 
 static jclass activityClass;
+static SDL_AtomicInt displayRefreshRate;
+static SDL_AtomicInt frameRateLimit;
 
 char *JNI_DeviceInfo[JNIDeviceInfo_Size];
 
@@ -42,10 +45,6 @@ int JNI_ABICount = 0;
 
 void JNI_Startup(void)
 {
-#ifdef HAVE_THREADS
-	I_start_threads();
-	I_AddExitFunc(I_stop_threads);
-#endif
 	CONS_Printf("%s()...\n", __FUNCTION__);
 	JNI_SetupActivity();
 	JNI_SetupDeviceInfo();
@@ -56,10 +55,10 @@ void JNI_SetupActivity(void)
 	jobject activityObject;
 	jclass localClass;
 
-	jniEnv = (JNIEnv *)SDL_AndroidGetJNIEnv();
+	jniEnv = (JNIEnv *)SDL_GetAndroidJNIEnv();
 	(*jniEnv)->GetJavaVM(jniEnv, &jvm);
 
-	activityObject = (jobject)SDL_AndroidGetActivity();
+	activityObject = (jobject)SDL_GetAndroidActivity();
 	localClass = (*jniEnv)->GetObjectClass(jniEnv, activityObject);
 	activityClass = (*jniEnv)->NewGlobalRef(jniEnv, localClass);
 	(*jniEnv)->DeleteLocalRef(jniEnv, localClass);
@@ -114,12 +113,7 @@ static JNIEnv *JNI_GetEnv(void)
 	} \
 }
 
-#define JNI_CONTEXT \
-{ \
-	method = (*env)->GetStaticMethodID(env, activityClass, \
-			"getContext", "()Landroid/content/Context;"); \
-	context = (*env)->CallStaticObjectMethod(env, activityClass, method); \
-}
+#define JNI_CONTEXT context = (jobject)SDL_GetAndroidActivity();
 
 
 
@@ -405,26 +399,7 @@ const char *JNI_GetWriteExternalStoragePermission(void)
 
 void JNI_DisplayToast(const char *text)
 {
-	SDL_AndroidShowToast(text, 1, -1, 0, 0);
-}
-
-boolean JNI_OpenGameFolder(void)
-{
-	JNIEnv *env = JNI_GetEnv();
-	jobject activity = (jobject)SDL_AndroidGetActivity();
-	jmethodID method;
-	boolean opened;
-
-	if (!activity)
-		return false;
-	method = (*env)->GetMethodID(env, activityClass, "openGameFolder", "()V");
-	if (method)
-		(*env)->CallVoidMethod(env, activity, method);
-	opened = method && !(*env)->ExceptionCheck(env);
-	if ((*env)->ExceptionCheck(env))
-		(*env)->ExceptionClear(env);
-	(*env)->DeleteLocalRef(env, activity);
-	return opened;
+	SDL_ShowAndroidToast(text, 1, -1, 0, 0);
 }
 
 int JNI_GetGameWidth(void)
@@ -457,6 +432,53 @@ JNIEXPORT jint JNICALL Java_org_stjr_srb2_SRB2Game_nativeGetGameDup(JNIEnv* env,
 	return vid.dup;
 }
 
+int JNI_GetDisplayRefreshRate(void)
+{
+	return SDL_GetAtomicInt(&displayRefreshRate);
+}
+
+JNIEXPORT void JNICALL Java_org_stjr_srb2_SRB2Game_nativeSetDisplayRefreshRate(
+	JNIEnv *env, jclass cls, jint refreshRate)
+{
+	(void)env;
+	(void)cls;
+	SDL_SetAtomicInt(&displayRefreshRate, refreshRate);
+}
+
+void JNI_SetFrameRateLimit(int limit)
+{
+	SDL_SetAtomicInt(&frameRateLimit, limit);
+}
+
+JNIEXPORT jint JNICALL Java_org_stjr_srb2_SRB2Game_nativeGetFrameRateLimit(JNIEnv *env, jclass cls)
+{
+	(void)env;
+	(void)cls;
+	return SDL_GetAtomicInt(&frameRateLimit);
+}
+
+JNIEXPORT void JNICALL Java_org_stjr_srb2_SRB2Game_nativeTouchAction(
+	JNIEnv *env, jclass cls, jstring name, jboolean down)
+{
+	(void)cls;
+	if (name)
+	{
+		const char *utf = (*env)->GetStringUTFChars(env, name, NULL);
+		if (utf)
+		{
+			const INT32 action = G_TouchActionForName(utf);
+			(*env)->ReleaseStringUTFChars(env, name, utf);
+			if (action != GC_NULL)
+			{
+				SDL_Event event = {0};
+				event.type = SDL_EVENT_USER;
+				event.user.code = down ? action : -action;
+				SDL_PushEvent(&event);
+			}
+		}
+	}
+}
+
 JNIEXPORT jboolean JNICALL Java_org_stjr_srb2_SRB2Game_nativeOnTouchDown(JNIEnv *env, jclass cls, jint id, jfloat x, jfloat y)
 {
 	return JNI_OnTouchDown(id, x, y) ? JNI_TRUE : JNI_FALSE;
@@ -465,13 +487,6 @@ JNIEXPORT jboolean JNICALL Java_org_stjr_srb2_SRB2Game_nativeOnTouchDown(JNIEnv 
 JNIEXPORT jboolean JNICALL Java_org_stjr_srb2_SRB2Game_nativeOnTouchUp(JNIEnv *env, jclass cls, jint id, jfloat x, jfloat y)
 {
 	return JNI_OnTouchUp(id, x, y) ? JNI_TRUE : JNI_FALSE;
-}
-
-JNIEXPORT void JNICALL Java_org_stjr_srb2_SRB2Game_nativeOnTouchTap(JNIEnv *env, jclass cls, jfloat x, jfloat y)
-{
-	(void)env;
-	(void)cls;
-	I_QueueAndroidTouchTap(x, y);
 }
 
 void JNI_ResetBorder(void *data, size_t size)
@@ -513,6 +528,49 @@ static jobject JNI_GetMasterControls(JNIEnv *env, jclass *controlsClass)
 	return NULL;
 }
 
+const char *JNI_GetGameDirectory(void)
+{
+	LOCALREF
+	JNIEnv *env;
+	jmethodID method;
+	jobject context;
+	jstring directory;
+	static char *path;
+
+	if (path)
+		return path;
+	JNI_ENV(NULL);
+	JNI_CONTEXT;
+	method = (*env)->GetMethodID(env, activityClass, "getGameDirectory", "()Ljava/lang/String;");
+	directory = (*env)->CallObjectMethod(env, context, method);
+	if (directory)
+	{
+		const char *utf = (*env)->GetStringUTFChars(env, directory, NULL);
+		if (utf)
+		{
+			path = SDL_strdup(utf);
+			(*env)->ReleaseStringUTFChars(env, directory, utf);
+		}
+	}
+	CLEANREF
+	return path;
+}
+
+void JNI_EditTouchLayout(void)
+{
+	LOCALREF
+	JNIEnv *env;
+	jmethodID method;
+	jobject context;
+
+	JNI_ENV();
+	JNI_CONTEXT;
+	method = (*env)->GetMethodID(env, activityClass, "editTouchLayout", "()V");
+	if (method)
+		(*env)->CallVoidMethod(env, context, method);
+	CLEANREF
+}
+
 void JNI_SetTouchLayout(const char *layoutName)
 {
 	JNIEnv *env = JNI_GetEnv();
@@ -551,7 +609,7 @@ void JNI_SetTouchVisible(boolean visible)
 	}
 }
 
-void JNI_SetTouchButtonLook(boolean classic)
+void JNI_SetTouchButtonLook(boolean newLook)
 {
 	JNIEnv *env = JNI_GetEnv();
 	jclass controlsClass;
@@ -561,7 +619,7 @@ void JNI_SetTouchButtonLook(boolean classic)
 	{
 		jmethodID mid = (*env)->GetMethodID(env, controlsClass, "setButtonLook", "(Z)V");
 		if (mid)
-			(*env)->CallVoidMethod(env, controlsObj, mid, (jboolean)classic);
+			(*env)->CallVoidMethod(env, controlsObj, mid, (jboolean)newLook);
 		(*env)->DeleteLocalRef(env, controlsClass);
 		(*env)->DeleteLocalRef(env, controlsObj);
 	}

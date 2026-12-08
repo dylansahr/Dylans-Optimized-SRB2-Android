@@ -16,12 +16,9 @@ Documentation available here.
 
 #ifdef HAVE_CURL
 #include <curl/curl.h>
-#endif
 #ifdef __ANDROID__
-#include <SDL_system.h>
+#include <SDL3/SDL_system.h>
 #endif
-#ifdef __ANDROID__
-#include <SDL_system.h>
 #endif
 
 #include <time.h>
@@ -90,7 +87,6 @@ struct HMS_buffer
 	char *buffer;
 	int   needle;
 	int    end;
-	char errbuf[CURL_ERROR_SIZE];
 	int query_id;
 	INT32 response;
 };
@@ -272,16 +268,11 @@ HMS_connect (int proto, const char *format, ...)
 	buffer->end = DEFAULT_BUFFER_SIZE;
 	buffer->buffer = malloc(buffer->end);
 	buffer->needle = 0;
-	buffer->errbuf[0] = '\0';
 	buffer->query_id = -1;
 	buffer->response = 0;
-	curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, buffer->errbuf);
-
 #ifdef __ANDROID__
-
-
 	{
-		const char *storage = SDL_AndroidGetInternalStoragePath();
+		const char *storage = SDL_GetAndroidInternalStoragePath();
 		if (storage)
 			curl_easy_setopt(curl, CURLOPT_CAINFO,
 				va("%s" PATHSEP "hms-cert.pem", storage));
@@ -358,10 +349,10 @@ HMS_do (struct HMS_buffer *buffer)
 			return 0;
 #endif
 		Contact_error();
-		if (buffer->errbuf[0])
-			Blame("From curl_easy_perform (%d): %s\n", (int)cc, buffer->errbuf);
-		else
-			Blame("From curl_easy_perform (%d): %s\n", (int)cc, curl_easy_strerror(cc));
+		Blame(
+				"From curl_easy_perform: %s\n",
+				curl_easy_strerror(cc)
+		);
 		return 0;
 	}
 

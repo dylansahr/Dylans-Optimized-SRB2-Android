@@ -30,7 +30,7 @@
 
 #ifdef HAVE_SDL
 #define _MATH_DEFINES_DEFINED
-#include "SDL.h"
+#include "SDL3/SDL.h"
 
 #ifdef _MSC_VER
 #include <windows.h>
@@ -57,8 +57,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
-#include "SDL_system.h"
-#include "SDL_syswm.h"
+#include "SDL3/SDL_system.h"
 #endif
 
 #include "../doomstat.h"
@@ -66,6 +65,7 @@
 #include "../i_time.h"
 #include "../v_video.h"
 #include "../m_argv.h"
+#include "../m_inputlatency.h"
 #include "../m_menu.h"
 #include "../m_misc.h"
 #include "../d_main.h"
@@ -74,6 +74,8 @@
 #include "../st_stuff.h"
 #include "../hu_stuff.h"
 #include "../g_game.h"
+#include "../g_demo.h"
+#include "../g_state.h"
 #include "../g_input.h"
 #include "../netcode/d_clisrv.h"
 #include "../i_video.h"
@@ -86,12 +88,18 @@
 #include "../lua_libs.h"
 #include "../lua_hook.h"
 #include "sdlmain.h"
+#ifdef __ANDROID__
+#include "jni_android.h"
+#endif
 #ifdef HWRENDER
 #include "../hardware/hw_main.h"
 #include "../hardware/hw_drv.h"
 // For dynamic referencing of HW rendering functions
 #include "hwsym_sdl.h"
 #include "ogl_sdl.h"
+#ifdef HAVE_NATIVE_VULKAN
+#include "../hardware/vulkan/vk_driver.h"
+#endif
 #endif
 
 // maximum number of windowed modes (see windowedModes[][])
@@ -172,9 +180,13 @@ UINT8 graphics_started = 0; // Is used in console.c and screen.c
 
 // To disable fullscreen at startup; is set in VID_PrepareModeList
 boolean allow_fullscreen = false;
-static SDL_bool disable_fullscreen = SDL_FALSE;
+#ifdef __ANDROID__
+#define USE_FULLSCREEN true
+#else
+static bool disable_fullscreen = false;
 #define USE_FULLSCREEN (disable_fullscreen||!allow_fullscreen)?0:cv_fullscreen.value
-static SDL_bool disable_mouse = SDL_FALSE;
+#endif
+static bool disable_mouse = false;
 #define USE_MOUSEINPUT (!disable_mouse && cv_usemouse.value && havefocus)
 #define MOUSE_MENU false //(!disable_mouse && cv_usemouse.value && menuactive && !USE_FULLSCREEN)
 #define MOUSEBUTTONS_MAX MOUSEBUTTONS
@@ -197,25 +209,30 @@ static       Uint8       BitsPerPixel = 16;
 #endif
 Uint16      realwidth = BASEVIDWIDTH;
 Uint16      realheight = BASEVIDHEIGHT;
-static       SDL_bool    mousegrabok = SDL_TRUE;
-static       SDL_bool    wrapmouseok = SDL_FALSE;
-#define HalfWarpMouse(x,y) if (wrapmouseok) SDL_WarpMouseInWindow(window, (Uint16)(x/2),(Uint16)(y/2))
-static       SDL_bool    videoblitok = SDL_FALSE;
-static       SDL_bool    exposevideo = SDL_FALSE;
-static       SDL_bool    usesdl2soft = SDL_FALSE;
-static       SDL_bool    window_needs_first_present = SDL_FALSE;
+static       bool    videoblitok = false;
+static       bool    exposevideo = false;
+static       bool    usesdl2soft = false;
+static       bool    window_needs_first_present = false;
 #ifdef HWRENDER
-static       SDL_bool    software_gl_presenter = SDL_FALSE;
+static       bool    software_gl_presenter = false;
 #endif
 
 // SDL2 vars
 SDL_Window   *window;
+#ifdef HAVE_NATIVE_VULKAN
+static HWND vulkan_child;
+static boolean vulkan_child_visible;
+static void Impl_DestroyVulkan(void);
+static struct hwdriver_s parked_gl_driver;
+#define PARKED_RENDERER_TEXTURE_LIMIT (256u * 1024u * 1024u)
+#endif
 SDL_Renderer *renderer;
 static SDL_Texture  *texture;
 static SDL_Texture  *software_color_texture;
 static SDL_Texture  *last_software_texture;
+static SDL_Palette  *software_screen_palette;
 static SDL_Rect src_rect;
-static SDL_bool      havefocus = SDL_TRUE;
+static bool      havefocus = true;
 static const char *fallback_resolution_name = "Fallback";
 
 #ifdef _WIN32
@@ -250,8 +267,24 @@ static void CALLBACK Impl_WindowMoveTimer(HWND hwnd, UINT message, UINT_PTR id, 
 	windows_move_ticking = false;
 }
 
+#ifdef HAVE_NATIVE_VULKAN
+static void Impl_SizeVulkanChild(HWND hwnd)
+{
+	RECT client_rect, surface_rect;
+	if (vulkan_child && GetClientRect(hwnd, &client_rect) && GetClientRect(vulkan_child, &surface_rect)
+		&& client_rect.right > 0 && client_rect.bottom > 0
+		&& (client_rect.right != surface_rect.right || client_rect.bottom != surface_rect.bottom))
+		SetWindowPos(vulkan_child, NULL, 0, 0, client_rect.right, client_rect.bottom,
+			SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
+}
+#endif
+
 static LRESULT CALLBACK Impl_GameWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
+#ifdef HAVE_NATIVE_VULKAN
+	if (message == WM_SIZE && wparam != SIZE_MINIMIZED)
+		Impl_SizeVulkanChild(hwnd);
+#endif
 	if (windows_move_frame && !windows_move_dispatching && !windows_sizemove_active
 		&& ((message == WM_NCLBUTTONDOWN && wparam == HTCAPTION)
 			|| (message == WM_SYSCOMMAND && (wparam & 0xfff0) == SC_MOVE)))
@@ -293,11 +326,10 @@ static LRESULT CALLBACK Impl_GameWindowProc(HWND hwnd, UINT message, WPARAM wpar
 
 static void Impl_SubclassGameWindow(void)
 {
-	SDL_SysWMinfo info;
-	SDL_VERSION(&info.version);
-	if (SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_WINDOWS)
+	HWND hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(window),
+		SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+	if (hwnd)
 	{
-		HWND hwnd = info.info.win.window;
 		WNDPROC original = (WNDPROC)SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)Impl_GameWindowProc);
 		if (original)
 		{
@@ -341,20 +373,7 @@ boolean I_WindowManagerBlockedDuring(precise_t started, precise_t finished)
 }
 #endif
 
-
-#ifdef __ANDROID__
-static INT32 windowedModes[][2] =
-{
-	{1280, 720}, {1152, 648}, {1024, 576}, { 960, 540},
-	{ 854, 480}, { 800, 450}, { 720, 405}, { 640, 360},
-	{ 576, 324}, { 512, 288}, { 480, 270}, { 426, 240},
-	{ 400, 225}, { 320, 180},
-	{ 960, 600}, { 800, 600}, { 640, 480}, { 640, 400},
-	{ 512, 320}, { 480, 300}, { 320, 240}, { 320, 200},
-};
-#define MAXWINMODES ((INT32)(sizeof windowedModes / sizeof *windowedModes))
-static INT32 numWindowedModes = MAXWINMODES;
-#else
+// windowed video modes from which to choose from.
 static const INT32 windowedModes[][2] =
 {
 	{2560,1440},
@@ -380,34 +399,26 @@ static const INT32 windowedModes[][2] =
 	{ 320, 240}, // 1.33,1.00
 	{ 320, 200}, // 1.60,1.00
 	{3840,2160},
+	{ 960, 540},
+	{ 640, 360},
 };
 #define MAXWINMODES ((INT32)(sizeof windowedModes / sizeof *windowedModes))
-#endif
-
-static INT32 VID_NumWindowedModes(void)
-{
-#ifdef __ANDROID__
-	return numWindowedModes;
-#else
-	return MAXWINMODES;
-#endif
-}
 
 static void Impl_VideoSetupSDLBuffer(void);
 static void Impl_VideoSetupBuffer(void);
-static void Impl_DestroySoftwareContext(boolean shutting_down);
-static SDL_bool Impl_CreateWindow(SDL_bool fullscreen);
+static void Impl_DestroySoftwareContext(void);
+static bool Impl_CreateWindow(bool fullscreen);
 //static void Impl_SetWindowName(const char *title);
 static void Impl_SetWindowIcon(void);
 
-static void Impl_ApplyWindowedStyle(INT32 width, INT32 height, SDL_bool reposition)
-{
-	const int display = SDL_GetWindowDisplayIndex(window);
-
-	SDL_SetWindowBordered(window, SDL_TRUE);
 #ifndef __ANDROID__
+static void Impl_ApplyWindowedStyle(INT32 width, INT32 height, bool reposition)
+{
+	const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+
+	SDL_SetWindowBordered(window, true);
 	SDL_Rect workarea;
-	if (SDL_GetDisplayUsableBounds(display, &workarea) == 0)
+	if (SDL_GetDisplayUsableBounds(display, &workarea))
 	{
 		int top = 0, left = 0, bottom = 0, right = 0;
 		SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
@@ -427,7 +438,6 @@ static void Impl_ApplyWindowedStyle(INT32 width, INT32 height, SDL_bool repositi
 			}
 		}
 	}
-#endif
 	SDL_SetWindowSize(window, width, height);
 	if (reposition)
 	{
@@ -440,9 +450,10 @@ static void Impl_ApplyWindowedStyle(INT32 width, INT32 height, SDL_bool repositi
 	resize_cursor_valid = menuactive && M_MenuMouseActive() && GetCursorPos(&resize_cursor);
 #endif
 }
+#endif
 
 #if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
-static void Impl_ApplyPreferredWindowSize(INT32 width, INT32 height, SDL_bool reposition)
+static void Impl_ApplyPreferredWindowSize(INT32 width, INT32 height, bool reposition)
 {
 	int presetwidth, presetheight;
 	if (cv_windowsize.value > WINDOW_SIZE_MATCH
@@ -465,7 +476,7 @@ static void WindowSizeChanged(void)
 
 	if (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)
 		return;
-	Impl_ApplyPreferredWindowSize(vid.width, vid.height, SDL_TRUE);
+	Impl_ApplyPreferredWindowSize(vid.width, vid.height, true);
 }
 
 boolean VID_GetFixedOutputSize(INT32 *width, INT32 *height)
@@ -493,11 +504,30 @@ static void Impl_FitGameSize(INT32 renderwidth, INT32 renderheight, INT32 *width
 		*height = max(1, (INT32)((outputarea + renderwidth / 2) / renderwidth));
 }
 
+static void Impl_ScaleGameSize(INT32 renderwidth, INT32 renderheight, INT32 *width, INT32 *height)
+{
+	if (cv_fullscreenscale.value == SCREEN_SCALE_FILL)
+		return;
+#ifndef __ANDROID__
+	if (cv_fullscreenscale.value == SCREEN_SCALE_INTEGER)
+	{
+		const INT32 factor = min(*width / renderwidth, *height / renderheight);
+		if (factor > 0)
+		{
+			*width = renderwidth * factor;
+			*height = renderheight * factor;
+			return;
+		}
+	}
+#endif
+	Impl_FitGameSize(renderwidth, renderheight, width, height);
+}
+
 #if !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
 boolean VID_ModeHasFitBars(INT32 outputwidth, INT32 outputheight, INT32 renderwidth, INT32 renderheight)
 {
 	INT32 width = outputwidth, height = outputheight;
-	Impl_FitGameSize(renderwidth, renderheight, &width, &height);
+	Impl_ScaleGameSize(renderwidth, renderheight, &width, &height);
 	return width != outputwidth || height != outputheight;
 }
 #endif
@@ -508,23 +538,105 @@ void I_GetGameViewport(INT32 outputwidth, INT32 outputheight, SDL_Rect *viewport
 	if (outputwidth <= 0 || outputheight <= 0 || !vid.width || !vid.height)
 		return;
 
-#ifdef __ANDROID__
-	return;
-#else
-	if (cv_fullscreenscale.value)
-		return;
-#endif
-
-	Impl_FitGameSize(vid.width, vid.height, &viewport->w, &viewport->h);
+	Impl_ScaleGameSize(vid.width, vid.height, &viewport->w, &viewport->h);
 	viewport->x = (outputwidth - viewport->w) / 2;
 	viewport->y = (outputheight - viewport->h) / 2;
 }
 
-static void SDLSetMode(INT32 width, INT32 height, SDL_bool fullscreen, SDL_bool reposition)
+static SDL_Texture *Impl_CreateSoftwareTexture(Uint32 format, INT32 width, INT32 height)
 {
+	SDL_Texture *frame = SDL_CreateTexture(renderer, format, SDL_TEXTUREACCESS_STREAMING, width, height);
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+	if (frame)
+		SDL_SetTextureScaleMode(frame, SDL_SCALEMODE_NEAREST);
+#endif
+	return frame;
+}
+
+static void Impl_DestroySoftwareScreenTexture(void)
+{
+	if (texture)
+		SDL_DestroyTexture(texture);
+	texture = NULL;
+	if (software_screen_palette)
+		SDL_DestroyPalette(software_screen_palette);
+	software_screen_palette = NULL;
+}
+
+static void Impl_CreateSoftwareRGBTexture(void)
+{
+	texture = Impl_CreateSoftwareTexture(vidSurface->format, vidSurface->w, vidSurface->h);
+	if (!texture)
+		I_Error("Failed to create the software screen texture: %s\n", SDL_GetError());
+}
+
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+static bool Impl_SetScreenTexturePalette(SDL_Palette *palette)
+{
+	Uint16 packed[256];
+	SDL_Color colors[256];
+	const SDL_PixelFormatDetails *format = SDL_GetPixelFormatDetails(SDL_PIXELFORMAT_RGB565);
+
+	if (!format)
+		return false;
+	// Match the old SDL path's RGB565 quantization and expansion exactly.
+	for (size_t i = 0; i < 256; ++i)
+		packed[i] = (Uint16)SDL_MapRGB(format, NULL,
+			localPalette[i].r, localPalette[i].g, localPalette[i].b);
+	return SDL_ConvertPixels(256, 1, SDL_PIXELFORMAT_RGB565, packed, sizeof packed,
+		SDL_PIXELFORMAT_RGBA32, colors, sizeof colors)
+		&& SDL_SetPaletteColors(palette, colors, 0, 256);
+}
+
+static bool Impl_TrySoftwareIndexedTexture(void)
+{
+	if (vid.bpp != 1 || vidSurface->format != SDL_PIXELFORMAT_RGB565
+		|| SDL_GetVersion() < SDL_VERSIONNUM(3, 4, 0))
+		return false;
+	const char *driver = SDL_GetRendererName(renderer);
 #ifdef __ANDROID__
-	static SDL_bool wasfullscreen = SDL_FALSE;
+	const char *indexed_driver = "opengles2";
 #else
+	const char *indexed_driver = "opengl";
+#endif
+	if (!driver || strcmp(driver, indexed_driver) != 0)
+		return false;
+
+	// Avoid SDL's CPU expansion for emulated indexed textures.
+	const SDL_PixelFormat *formats = SDL_GetPointerProperty(SDL_GetRendererProperties(renderer),
+		SDL_PROP_RENDERER_TEXTURE_FORMATS_POINTER, NULL);
+	if (!formats)
+		return false;
+	while (*formats != SDL_PIXELFORMAT_INDEX8 && *formats != SDL_PIXELFORMAT_UNKNOWN)
+		++formats;
+	if (*formats != SDL_PIXELFORMAT_INDEX8)
+		return false;
+
+	SDL_Texture *indexed = Impl_CreateSoftwareTexture(SDL_PIXELFORMAT_INDEX8, vidSurface->w, vidSurface->h);
+	if (!indexed)
+		return false;
+	SDL_Palette *palette = SDL_CreatePalette(256);
+	if (palette && Impl_SetScreenTexturePalette(palette)
+		&& SDL_SetTexturePalette(indexed, palette)
+		&& SDL_SetTextureBlendMode(indexed, SDL_BLENDMODE_NONE))
+	{
+		texture = indexed;
+		software_screen_palette = palette;
+#ifdef __ANDROID__
+		I_OutputMsg("Software presentation: indexed texture via %s\n", driver);
+#endif
+		return true;
+	}
+	SDL_DestroyTexture(indexed);
+	if (palette)
+		SDL_DestroyPalette(palette);
+	return false;
+}
+#endif
+
+static void SDLSetMode(INT32 width, INT32 height, bool fullscreen, bool reposition)
+{
+#ifndef __ANDROID__
 	static SDL_Window *sized_window;
 #endif
 	Uint32 rmask;
@@ -532,28 +644,23 @@ static void SDLSetMode(INT32 width, INT32 height, SDL_bool fullscreen, SDL_bool 
 	Uint32 bmask;
 	Uint32 amask;
 	int bpp = 16;
-	int sw_texture_format = SDL_PIXELFORMAT_ABGR8888;
+	Uint32 sw_texture_format = SDL_PIXELFORMAT_ABGR8888;
 
 	realwidth = vid.width;
 	realheight = vid.height;
 
-#ifdef __ANDROID__
-	if (!window)
-	{
-		if (!Impl_CreateWindow(fullscreen))
-			I_Error("Cannot create the game window: %s\n", SDL_GetError());
-		wasfullscreen = fullscreen;
-	}
-#else
 	if (!window && !Impl_CreateWindow(fullscreen))
 		I_Error("Cannot create the game window: %s\n", SDL_GetError());
-	const SDL_bool wasfullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)
-		? SDL_TRUE : SDL_FALSE;
+	const bool wasfullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)
+		? true : false;
 	if (fullscreen != wasfullscreen)
-		SDL_SetWindowFullscreen(window, fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+		SDL_SetWindowFullscreen(window, fullscreen);
+#ifdef __ANDROID__
+	(void)reposition;
+#else
 #ifndef __EMSCRIPTEN__
 	if (graphics_started && !fullscreen
-		&& (sized_window != window || cv_windowsize.value == WINDOW_SIZE_MATCH
+		&& (sized_window != window || (reposition && cv_windowsize.value == WINDOW_SIZE_MATCH)
 			|| (wasfullscreen && cv_windowsize.value != WINDOW_SIZE_CURRENT)))
 	{
 		Impl_ApplyPreferredWindowSize(width, height, reposition);
@@ -568,6 +675,15 @@ static void SDLSetMode(INT32 width, INT32 height, SDL_bool fullscreen, SDL_bool 
 #endif
 #endif
 
+#ifdef HAVE_NATIVE_VULKAN
+	if (rendermode == render_vulkan)
+	{
+		SDL_SetWindowMinimumSize(window, BASEVIDWIDTH, BASEVIDHEIGHT);
+		Impl_SizeVulkanChild(windows_game_window);
+		VK_SetMode(vid.width, vid.height);
+		HWR_Startup();
+	}
+#endif
 #ifdef HWRENDER
 	if (rendermode == render_opengl)
 	{
@@ -576,8 +692,8 @@ static void SDLSetMode(INT32 width, INT32 height, SDL_bool fullscreen, SDL_bool 
 			int drawablewidth, drawableheight;
 			INT32 bestarea = 0;
 			INT32 mode = VID_GetModeForSize(BASEVIDWIDTH, BASEVIDHEIGHT);
-			SDL_GL_GetDrawableSize(window, &drawablewidth, &drawableheight);
-			for (INT32 i = 0; i < VID_NumWindowedModes(); i++)
+			SDL_GetWindowSizeInPixels(window, &drawablewidth, &drawableheight);
+			for (INT32 i = 0; i < MAXWINMODES; i++)
 			{
 				const INT32 w = windowedModes[i][0], h = windowedModes[i][1];
 				if (w <= drawablewidth && h <= drawableheight && w*h > bestarea)
@@ -607,54 +723,41 @@ static void SDLSetMode(INT32 width, INT32 height, SDL_bool fullscreen, SDL_bool 
 		if (software_gl_presenter)
 			OglSdlReleaseRenderTarget();
 #endif
-#ifdef __ANDROID__
-		if (renderer)
-			SDL_RenderClear(renderer);
-#endif
-
-		// Set up Texture
 		realwidth = width;
 		realheight = height;
-		if (texture != NULL)
+		sw_texture_format = usesdl2soft ? SDL_PIXELFORMAT_RGBA8888 : SDL_PIXELFORMAT_RGB565;
+		if (!vidSurface || vidSurface->w != width || vidSurface->h != height
+		|| vidSurface->format != sw_texture_format)
 		{
-			SDL_DestroyTexture(texture);
-			texture = NULL;
-		}
-		if (software_color_texture)
-			SDL_DestroyTexture(software_color_texture);
-		software_color_texture = last_software_texture = NULL;
+			Impl_DestroySoftwareScreenTexture();
+			if (software_color_texture)
+				SDL_DestroyTexture(software_color_texture);
+			software_color_texture = NULL;
 
-		if (!usesdl2soft)
-		{
-			sw_texture_format = SDL_PIXELFORMAT_RGB565;
+			SDL_DestroySurface(vidSurface);
+			vidSurface = SDL_CreateSurface(width, height, sw_texture_format);
+			if (!vidSurface)
+				I_Error("Failed to create the software screen surface: %s\n", SDL_GetError());
 		}
-		else
-		{
-			bpp = 32;
-			sw_texture_format = SDL_PIXELFORMAT_RGBA8888;
-		}
+		last_software_texture = NULL;
 
-		if (renderer)
+		if (renderer && !texture)
 		{
-			texture = SDL_CreateTexture(renderer, sw_texture_format, SDL_TEXTUREACCESS_STREAMING, width, height);
-			if (texture == NULL)
-				I_Error("Failed to create the software screen texture: %s\n", SDL_GetError());
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+			if (Impl_TrySoftwareIndexedTexture())
+				return;
+#endif
+			Impl_CreateSoftwareRGBTexture();
 		}
-
-		// Set up SW surface
-		if (vidSurface != NULL)
-		{
-			SDL_FreeSurface(vidSurface);
-		}
-		SDL_PixelFormatEnumToMasks(sw_texture_format, &bpp, &rmask, &gmask, &bmask, &amask);
-		vidSurface = SDL_CreateRGBSurface(0, width, height, bpp, rmask, gmask, bmask, amask);
-		if (vidSurface == NULL)
-			I_Error("Failed to create the software screen surface: %s\n", SDL_GetError());
 	}
 }
 
 static void VidWaitChanged(void)
 {
+#ifdef __ANDROID__
+	if (!cv_vidwait.value)
+		CV_StealthSetValue(&cv_vidwait, 1);
+#endif
 #ifdef HWRENDER
 	if (software_gl_presenter && sdlglcontext != NULL
 	&& SDL_GL_GetCurrentContext() == sdlglcontext)
@@ -666,7 +769,7 @@ static void VidWaitChanged(void)
 	if (renderer && rendermode == render_soft)
 	{
 #if SDL_VERSION_ATLEAST(2, 0, 18)
-		SDL_RenderSetVSync(renderer, cv_vidwait.value ? 1 : 0);
+		SDL_SetRenderVSync(renderer, cv_vidwait.value ? 1 : 0);
 #endif
 	}
 #ifdef HWRENDER
@@ -684,13 +787,7 @@ static void WindowedStyleChanged(void)
 	if (cv_windowedstyle.value)
 		CV_StealthSetValue(&cv_windowedstyle, 0);
 
-#ifdef __ANDROID__
-	if (!window || USE_FULLSCREEN)
-		return;
-
-	Impl_ApplyWindowedStyle(vid.width, vid.height, SDL_TRUE);
-#endif
-#ifdef HWRENDER
+#if defined(HWRENDER) && !defined(__ANDROID__)
 	if (sdlglcontext != NULL && SDL_GL_GetCurrentContext() == sdlglcontext)
 		OglSdlSetVSync(cv_vidwait.value, true);
 #endif
@@ -806,7 +903,10 @@ static boolean ShouldIgnoreMouse(void)
 
 static boolean ShouldGrabMouse(void)
 {
-
+	// The title map and idle demos temporarily enter GS_LEVEL.
+	if (con_startup || gamestate == GS_NULL || gamestate == GS_INTRO
+		|| gamestate == GS_TITLESCREEN || titlemapinaction || titledemo)
+		return false;
 	if (chat_on || con_destlines)
 		return false;
 	if (M_MenuMouseActive())
@@ -822,15 +922,9 @@ static boolean ShouldGrabMouse(void)
 
 static void SDLdoGrabMouse(void)
 {
-	SDL_ShowCursor(SDL_DISABLE);
-#ifndef __ANDROID__
-	SDL_SetWindowGrab(window, SDL_TRUE);
-	if (SDL_SetRelativeMouseMode(SDL_TRUE) == 0) // already warps mouse if successful
-		wrapmouseok = SDL_TRUE; // TODO: is wrapmouseok or HalfWarpMouse needed anymore?
-#endif
-
-
-
+	SDL_HideCursor();
+	SDL_SetWindowMouseGrab(window, true);
+	SDL_SetWindowRelativeMouseMode(window, true);
 }
 
 
@@ -839,20 +933,26 @@ static void SDLdoGrabMouse(void)
 
 static void SDLreacquireMouse(void)
 {
-	SDL_SetRelativeMouseMode(SDL_FALSE);
-	SDL_SetWindowGrab(window, SDL_FALSE);
+	SDL_SetWindowRelativeMouseMode(window, false);
+	SDL_SetWindowMouseGrab(window, false);
 	SDLdoGrabMouse();
+}
+
+static void SDLreleaseMouse(void)
+{
+	mousemovex = mousemovey = 0;
+	SDL_SetWindowMouseGrab(window, false);
+	SDL_SetWindowRelativeMouseMode(window, false);
 }
 
 static void SDLdoUngrabMouse(void)
 {
-	mousemovex = mousemovey = 0;
-	SDL_SetWindowGrab(window, SDL_FALSE);
-	wrapmouseok = SDL_FALSE;
-	SDL_SetRelativeMouseMode(SDL_FALSE);
-	SDL_ShowCursor(!chat_on && !con_destlines && SDL_GetKeyboardFocus() == window
-		&& SDL_GetMouseFocus() == window && M_MenuMouseActive()
-		&& !M_MenuMouseVisible() ? SDL_DISABLE : SDL_ENABLE);
+	SDLreleaseMouse();
+	if (!chat_on && !con_destlines && SDL_GetKeyboardFocus() == window
+		&& SDL_GetMouseFocus() == window && M_MenuMouseActive() && !M_MenuMouseVisible())
+		SDL_HideCursor();
+	else
+		SDL_ShowCursor();
 }
 
 void SDLforceUngrabMouse(void)
@@ -896,40 +996,19 @@ static void SurfaceInfo(const SDL_Surface *infoSurface, const char *SurfaceText)
 	if (!SurfaceText)
 		SurfaceText = M_GetText("Unknown Surface");
 
-	vfBPP = infoSurface->format?infoSurface->format->BitsPerPixel:0;
+	const SDL_PixelFormatDetails *details = SDL_GetPixelFormatDetails(infoSurface->format);
+	vfBPP = details ? details->bits_per_pixel : 0;
 
 	CONS_Printf("\x82" "%s\n", SurfaceText);
 	CONS_Printf(M_GetText(" %ix%i at %i bit color\n"), infoSurface->w, infoSurface->h, vfBPP);
 
-	if (infoSurface->flags&SDL_PREALLOC)
+	if (infoSurface->flags&SDL_SURFACE_PREALLOCATED)
 		CONS_Printf("%s", M_GetText(" Uses preallocated memory\n"));
 	else
 		CONS_Printf("%s", M_GetText(" Stored in system memory\n"));
-	if (infoSurface->flags&SDL_RLEACCEL)
+	if (infoSurface->flags&SDL_SURFACE_LOCK_NEEDED)
 		CONS_Printf("%s", M_GetText(" Colorkey RLE acceleration blit\n"));
 }
-
-#ifdef __ANDROID__
-static void VID_Command_AndroidInputReport_f(void)
-{
-	INT32 player, axis;
-	for (player = 0; player < 2; player++)
-	{
-		SDL_Joystick *device = player ? JoyInfo2.dev : JoyInfo.dev;
-		CONS_Printf("Android input player %d: %s\n", player + 1,
-			device ? SDL_JoystickName(device) : "no controller");
-		if (!device) continue;
-		for (axis = 0; axis < SDL_JoystickNumAxes(device); axis++)
-			CONS_Printf("  SDL axis %d = %d\n", axis, (int)SDL_JoystickGetAxis(device, axis));
-		for (axis = 0; axis < JOYAXISSET; axis++)
-			CONS_Printf("  Game axis pair %d = %d, %d\n", axis,
-				player ? joy2xmove[axis] : joyxmove[axis],
-				player ? joy2ymove[axis] : joyymove[axis]);
-	}
-	CONS_Printf("Android input mouse: pending=%d,%d relative=%d\n",
-		mousemovex, mousemovey, SDL_GetRelativeMouseMode());
-}
-#endif
 
 static void VID_Command_Info_f (void)
 {
@@ -957,7 +1036,7 @@ static void VID_Command_Info_f (void)
 		if (videoInfo->blit_sw)
 		{
 			CONS_Printf("%s", M_GetText(" Accelerated blits SW-2-HW\n"));
-			if (!M_CheckParm("-noblit")) videoblitok = SDL_TRUE;
+			if (!M_CheckParm("-noblit")) videoblitok = true;
 		}
 		if (videoInfo->blit_sw_CC)
 			CONS_Printf("%s", M_GetText(" Accelerated blits SW-2-HW with Colorkey\n"));
@@ -973,10 +1052,11 @@ static void VID_Command_Info_f (void)
 		//*vfmt
 	}
 #else
-	if (!M_CheckParm("-noblit")) videoblitok = SDL_TRUE;
+	if (!M_CheckParm("-noblit")) videoblitok = true;
 #endif
 	SurfaceInfo(bufSurface, M_GetText("Current Engine Mode"));
 	SurfaceInfo(vidSurface, M_GetText("Current Video Mode"));
+	CONS_Printf(" Renderer: %s\n", VID_RendererName(rendermode));
 	CONS_Printf(" Render resolution: %dx%d\n", vid.width, vid.height);
 	if (window)
 	{
@@ -985,17 +1065,22 @@ static void VID_Command_Info_f (void)
 		SDL_GetWindowSize(window, &width, &height);
 		CONS_Printf(" Window: %dx%d %s on display %d\n",
 			width, height, (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN)
-				? "fullscreen" : "windowed", SDL_GetWindowDisplayIndex(window));
-		if (renderer)
-			SDL_GetRendererOutputSize(renderer, &width, &height);
+				? "fullscreen" : "windowed", SDL_GetDisplayForWindow(window));
+#ifdef HAVE_NATIVE_VULKAN
+		if (rendermode == render_vulkan)
+			VK_DrawableSize(&width, &height);
 		else
-			SDL_GL_GetDrawableSize(window, &width, &height);
+#endif
+		if (renderer)
+			SDL_GetRenderOutputSize(renderer, &width, &height);
+		else
+			SDL_GetWindowSizeInPixels(window, &width, &height);
 		I_GetGameViewport(width, height, &viewport);
 		CONS_Printf(" Presentation: %dx%d in %dx%d at %d,%d\n",
 			viewport.w, viewport.h, width, height, viewport.x, viewport.y);
 	}
 	CONS_Printf(" Frame pacing: %.2f FPS current, %u Hz display, %s cap (%u effective)\n",
-		averageFPS, refresh_rate, cv_fpscap.string, R_GetFramerateCap());
+		averageFPS, I_GetRefreshRate(), cv_fpscap.string, R_GetFramerateCap());
 #ifdef HWRENDER
 	if (sdlglcontext != NULL && SDL_GL_GetCurrentContext() == sdlglcontext)
 	{
@@ -1004,7 +1089,7 @@ static void VID_Command_Info_f (void)
 				cv_vidwait.string);
 		else
 			CONS_Printf(" VSync: %s, active OpenGL swap interval %d\n",
-				cv_vidwait.string, SDL_GL_GetSwapInterval());
+				cv_vidwait.string, OglSdlGetSwapInterval());
 	}
 	else
 #endif
@@ -1014,19 +1099,12 @@ static void VID_Command_Info_f (void)
 
 static void VID_Command_ModeList_f(void)
 {
-	// List windowed modes
-	INT32 i = 0;
-#ifdef __ANDROID__
-	CONS_Printf("Android modes are limited to resolutions that fit the game surface.\n");
-#else
-	CONS_Printf("NOTE: Under SDL2, all modes are supported on all platforms.\n");
-	CONS_Printf("Fullscreen scales the selected render resolution to the desktop display.\n");
-#endif
-	for (i = 0; i < VID_NumWindowedModes(); i++)
+	for (INT32 i = 0; i < VID_NumModes(); i++)
 	{
-		CONS_Printf("%2d: %dx%d\n", i, windowedModes[i][0], windowedModes[i][1]);
+		const char *name = VID_GetModeName(i);
+		if (name)
+			CONS_Printf("%2d: %s\n", i, name);
 	}
-
 }
 
 static void VID_Command_Mode_f (void)
@@ -1041,7 +1119,7 @@ static void VID_Command_Mode_f (void)
 
 	modenum = atoi(COM_Argv(1));
 
-	if (modenum >= VID_NumModes())
+	if (modenum < 0 || modenum >= VID_NumModes() || !VID_GetModeName(modenum))
 		CONS_Printf(M_GetText("Video mode not present\n"));
 	else
 		setmodeneeded = modenum+1; // request vid mode change
@@ -1061,31 +1139,7 @@ INT32 I_JoystickButtonKey(INT32 button, boolean secondary)
 
 static inline void SDLJoyRemap(event_t *event)
 {
-#ifdef __ANDROID__
-
-
-
-	static const UINT8 buttons[] = {0, 1, 2, 3, 6, 10, 7, 8, 9, 4, 5};
-	INT32 base, hat, button;
-	if (event->key >= KEY_JOY1 && event->key < KEY_JOY1 + JOYBUTTONS)
-	{
-		base = KEY_JOY1;
-		hat = KEY_HAT1;
-	}
-	else if (event->key >= KEY_2JOY1 && event->key < KEY_2JOY1 + JOYBUTTONS)
-	{
-		base = KEY_2JOY1;
-		hat = KEY_2HAT1;
-	}
-	else return;
-	button = event->key - base;
-	if (button < (INT32)(sizeof buttons / sizeof buttons[0]))
-		event->key = base + buttons[button];
-	else if (button >= 11 && button <= 14)
-		event->key = hat + button - 11;
-#else
 	(void)event;
-#endif
 }
 
 static INT32 SDLJoyAxis(const Sint16 axis, evtype_t which)
@@ -1140,36 +1194,36 @@ static INT32 SDLJoyAxis(const Sint16 axis, evtype_t which)
 
 static void Impl_HandleWindowEvent(SDL_WindowEvent evt)
 {
-	static SDL_bool firsttimeonmouse = SDL_TRUE;
-	static SDL_bool mousefocus = SDL_TRUE;
-	static SDL_bool kbfocus = SDL_TRUE;
-	SDL_bool reacquire = SDL_FALSE;
+	static bool mousefocus = true;
+	static bool kbfocus = true;
+	bool reacquire = false;
 
-	switch (evt.event)
+	if (!window || evt.windowID != SDL_GetWindowID(window))
+		return;
+
+	switch (evt.type)
 	{
-		case SDL_WINDOWEVENT_ENTER:
-			mousefocus = SDL_TRUE;
+		case SDL_EVENT_WINDOW_MOUSE_ENTER:
+			mousefocus = true;
 			break;
-		case SDL_WINDOWEVENT_LEAVE:
-			mousefocus = SDL_FALSE;
+		case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+			mousefocus = false;
 			break;
-		case SDL_WINDOWEVENT_FOCUS_GAINED:
-			kbfocus = SDL_TRUE;
-			mousefocus = SDL_TRUE;
-			reacquire = SDL_TRUE;
-#ifdef __ANDROID__
-			M_RefreshAndroidAddons();
-#endif
+		case SDL_EVENT_WINDOW_FOCUS_GAINED:
+			kbfocus = true;
+			mousefocus = true;
+			reacquire = true;
 			VID_UpdateRefreshRate(true);
 			break;
-		case SDL_WINDOWEVENT_FOCUS_LOST:
-			kbfocus = SDL_FALSE;
-			mousefocus = SDL_FALSE;
+		case SDL_EVENT_WINDOW_FOCUS_LOST:
+			kbfocus = false;
+			mousefocus = false;
+			M_CancelMenuMouseDrag();
 			break;
-		case SDL_WINDOWEVENT_MAXIMIZED:
-		case SDL_WINDOWEVENT_MOVED:
+		case SDL_EVENT_WINDOW_MAXIMIZED:
+		case SDL_EVENT_WINDOW_MOVED:
 #if SDL_VERSION_ATLEAST(2, 0, 18)
-		case SDL_WINDOWEVENT_DISPLAY_CHANGED:
+		case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
 #endif
 			VID_UpdateRefreshRate(true);
 			break;
@@ -1182,19 +1236,17 @@ static void Impl_HandleWindowEvent(SDL_WindowEvent evt)
 		if (!paused)
 			S_ResumeAudio(); //resume it
 
-		if (!firsttimeonmouse)
-		{
-			if (cv_usemouse.value) I_StartupMouse();
-		}
-		//else firsttimeonmouse = SDL_FALSE;
-
-		if (USE_MOUSEINPUT && ShouldGrabMouse())
+		if (SDL_GetKeyboardFocus() == window && USE_MOUSEINPUT && ShouldGrabMouse())
 		{
 			if (reacquire)
 				SDLreacquireMouse();
 			else
 				SDLdoGrabMouse();
 		}
+#ifdef HAVE_NATIVE_VULKAN
+		else if (reacquire)
+			SDLdoUngrabMouse();
+#endif
 	}
 	else if (!mousefocus && !kbfocus)
 	{
@@ -1219,14 +1271,25 @@ static void Impl_HandleWindowEvent(SDL_WindowEvent evt)
 
 }
 
+static void Impl_PostButtonEvent(const event_t *event, Uint64 timestamp)
+{
+	if (inputlatency_recording && event->type == ev_keydown && timestamp)
+	{
+		const Uint64 now = SDL_GetTicksNS();
+		D_PostEventWithInputAge(event, now > timestamp ? now - timestamp : 0);
+		return;
+	}
+	D_PostEvent(event);
+}
+
 static void Impl_HandleKeyboardEvent(SDL_KeyboardEvent evt, Uint32 type)
 {
 	event_t event;
-	if (type == SDL_KEYUP)
+	if (type == SDL_EVENT_KEY_UP)
 	{
 		event.type = ev_keyup;
 	}
-	else if (type == SDL_KEYDOWN)
+	else if (type == SDL_EVENT_KEY_DOWN)
 	{
 		event.type = ev_keydown;
 	}
@@ -1234,9 +1297,9 @@ static void Impl_HandleKeyboardEvent(SDL_KeyboardEvent evt, Uint32 type)
 	{
 		return;
 	}
-	event.key = Impl_SDL_Scancode_To_Keycode(evt.keysym.scancode);
+	event.key = Impl_SDL_Scancode_To_Keycode(evt.scancode);
 	event.repeated = (evt.repeat != 0);
-	if (event.key) D_PostEvent(&event);
+	if (event.key) Impl_PostButtonEvent(&event, evt.timestamp);
 }
 
 static void Impl_HandleTextEvent(SDL_TextInputEvent evt)
@@ -1246,11 +1309,11 @@ static void Impl_HandleTextEvent(SDL_TextInputEvent evt)
 
 
 
-	for (size_t i = 0; i < sizeof evt.text && evt.text[i]; i++)
+	for (size_t i = 0; evt.text && evt.text[i]; i++)
 	{
 		if ((UINT8)evt.text[i] >= 128) return;
 	}
-	for (size_t i = 0; i < sizeof evt.text && evt.text[i]; i++)
+	for (size_t i = 0; evt.text && evt.text[i]; i++)
 	{
 		if ((UINT8)evt.text[i] < 32 || evt.text[i] == 127) continue;
 		event.key = evt.text[i];
@@ -1293,89 +1356,105 @@ static void Impl_PostMenuPointer(INT32 x, INT32 y)
 	event.type = ev_mouseabsolute;
 
 	event.x = x < viewport.x ? -1 : (INT32)((INT64)(x - viewport.x)*vid.width/viewport.w);
-	event.y = y < viewport.y ? -1 : (INT32)((INT64)(y - viewport.y)*vid.height/viewport.h);
+	if (y < viewport.y && !M_CharacterDragActive())
+		event.y = -1;
+	else
+	{
+		const INT64 offset = ((INT64)y - viewport.y) * vid.height;
+		event.y = (INT32)((offset < 0 ? offset - (viewport.h - 1) : offset) / viewport.h);
+	}
 	D_PostEvent(&event);
 }
 
+#ifdef __ANDROID__
+static void Impl_HandleMenuTouch(SDL_TouchFingerEvent touch)
+{
+	static SDL_TouchID device;
+	static SDL_FingerID finger;
+	static boolean pressed;
+	const boolean down = touch.type == SDL_EVENT_FINGER_DOWN;
+
+	if (down)
+	{
+		if (pressed || !havefocus || !M_MenuMouseActive())
+			return;
+		device = touch.touchID;
+		finger = touch.fingerID;
+	}
+	else if (!pressed || device != touch.touchID || finger != touch.fingerID)
+		return;
+
+	if (touch.type == SDL_EVENT_FINGER_CANCELED)
+		M_CancelMenuMouseDrag();
+	else if (havefocus && M_MenuMouseActive())
+	{
+		int width, height;
+		if (SDL_GetWindowSize(window, &width, &height))
+			Impl_PostMenuPointer((INT32)(touch.x * width), (INT32)(touch.y * height));
+	}
+	if (touch.type == SDL_EVENT_FINGER_MOTION)
+		return;
+
+	pressed = down;
+	event_t button = {0};
+	button.type = down ? ev_keydown : ev_keyup;
+	button.key = KEY_MOUSE1;
+	Impl_PostButtonEvent(&button, touch.timestamp);
+}
+#endif
+
 static void Impl_HandleMouseMotionEvent(SDL_MouseMotionEvent evt)
 {
-	static boolean firstmove = true;
 	if (chat_on || con_destlines)
 	{
-		if (SDL_GetRelativeMouseMode())
+		if (SDL_GetWindowRelativeMouseMode(window))
 			SDLdoUngrabMouse();
 		if (!disable_mouse && havefocus)
 			Impl_PostMenuPointer(evt.x, evt.y);
-		firstmove = false;
 		return;
 	}
 	if (!disable_mouse && havefocus && M_MenuMouseActive())
 	{
-		if (SDL_GetRelativeMouseMode())
+		if (SDL_GetWindowRelativeMouseMode(window))
 			SDLdoUngrabMouse();
 		mousemovex = mousemovey = 0;
 		if (!Impl_IgnoreResizePointer(evt.which))
 			Impl_PostMenuPointer(evt.x, evt.y);
-		firstmove = false;
 		return;
 	}
+	if (!USE_MOUSEINPUT)
+		return;
 
-	if (USE_MOUSEINPUT)
+	const bool mouse_focused = SDL_GetMouseFocus() == window;
+	const bool keyboard_focused = SDL_GetKeyboardFocus() == window;
+	if ((!mouse_focused && !keyboard_focused) || !ShouldGrabMouse())
 	{
-		if ((SDL_GetMouseFocus() != window && SDL_GetKeyboardFocus() != window) || (!ShouldGrabMouse() && !firstmove))
-		{
-			SDLdoUngrabMouse();
-			firstmove = false;
-			return;
-		}
+		SDLdoUngrabMouse();
+		return;
+	}
+	if (!mouse_focused || !keyboard_focused)
+		return;
 
-#ifdef __ANDROID__
-
+	if (SDL_GetWindowRelativeMouseMode(window))
+	{
+		// Accumulate relative motion before posting the game input event.
 		mousemovex += evt.xrel;
 		mousemovey += evt.yrel;
-#else
-		// If using relative mouse mode, don't post an event_t just now,
-		// add on the offsets so we can make an overall event later.
-		if (SDL_GetRelativeMouseMode())
-		{
-			if (SDL_GetMouseFocus() == window && SDL_GetKeyboardFocus() == window)
-			{
-				mousemovex += evt.xrel;
-				mousemovey += evt.yrel;
-				SDL_SetWindowGrab(window, SDL_TRUE);
-			}
-			firstmove = false;
-			return;
-		}
-
-		// If the event is from warping the pointer to middle
-		// of the screen then ignore it.
-		if ((evt.x == realwidth/2) && (evt.y == realheight/2))
-		{
-			firstmove = false;
-			return;
-		}
-
-		// Don't send an event_t if not in relative mouse mode anymore,
-		// just grab and set relative mode
-		// this fixes the stupid camera jerk on mouse entering bug
-		// -- Monster Iestyn
-		if (SDL_GetMouseFocus() == window && SDL_GetKeyboardFocus() == window)
-		{
-			SDLdoGrabMouse();
-		}
-#endif
+		SDL_SetWindowMouseGrab(window, true);
 	}
-
-	firstmove = false;
+	else
+	{
+		// Discard the absolute motion that brought the pointer into the window.
+		SDLdoGrabMouse();
+	}
 }
 
 static void Impl_HandleMouseButtonEvent(SDL_MouseButtonEvent evt, Uint32 type)
 {
 	event_t event;
 	const boolean menumouse = !disable_mouse && havefocus && (M_MenuMouseActive() || con_destlines || chat_on);
-	if (evt.button == SDL_BUTTON_LEFT && type == SDL_MOUSEBUTTONUP)
-		SDL_CaptureMouse(SDL_FALSE);
+	if (evt.button == SDL_BUTTON_LEFT && type == SDL_EVENT_MOUSE_BUTTON_UP)
+		SDL_CaptureMouse(false);
 
 	SDL_memset(&event, 0, sizeof(event_t));
 
@@ -1384,7 +1463,7 @@ static void Impl_HandleMouseButtonEvent(SDL_MouseButtonEvent evt, Uint32 type)
 	// this apparently makes a mouse button down event but not a mouse button up event,
 	// resulting in whatever key was pressed down getting "stuck" if we don't ignore it.
 	// -- Monster Iestyn (28/05/18)
-	if ((SDL_GetMouseFocus() != window && !(menumouse && type == SDL_MOUSEBUTTONUP))
+	if ((SDL_GetMouseFocus() != window && !(menumouse && type == SDL_EVENT_MOUSE_BUTTON_UP))
 	 || (ShouldIgnoreMouse() && !chat_on && !con_destlines))
 		return;
 
@@ -1394,20 +1473,20 @@ static void Impl_HandleMouseButtonEvent(SDL_MouseButtonEvent evt, Uint32 type)
 		if (menumouse)
 		{
 #ifdef _WIN32
-			if (type == SDL_MOUSEBUTTONDOWN)
+			if (type == SDL_EVENT_MOUSE_BUTTON_DOWN)
 				resize_cursor_valid = false;
 #endif
 
-			if (type == SDL_MOUSEBUTTONDOWN || !Impl_IgnoreResizePointer(evt.which))
+			if (type == SDL_EVENT_MOUSE_BUTTON_DOWN || !Impl_IgnoreResizePointer(evt.which))
 				Impl_PostMenuPointer(evt.x, evt.y);
-			if (evt.button == SDL_BUTTON_LEFT && type == SDL_MOUSEBUTTONDOWN)
-				SDL_CaptureMouse(SDL_TRUE);
+			if (evt.button == SDL_BUTTON_LEFT && type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+				SDL_CaptureMouse(true);
 		}
-		if (type == SDL_MOUSEBUTTONUP)
+		if (type == SDL_EVENT_MOUSE_BUTTON_UP)
 		{
 			event.type = ev_keyup;
 		}
-		else if (type == SDL_MOUSEBUTTONDOWN)
+		else if (type == SDL_EVENT_MOUSE_BUTTON_DOWN)
 		{
 			event.type = ev_keydown;
 		}
@@ -1424,7 +1503,7 @@ static void Impl_HandleMouseButtonEvent(SDL_MouseButtonEvent evt, Uint32 type)
 			event.key = KEY_MOUSE1+4;
 		if (event.type == ev_keyup || event.type == ev_keydown)
 		{
-			D_PostEvent(&event);
+			Impl_PostButtonEvent(&event, evt.timestamp);
 		}
 	}
 }
@@ -1462,8 +1541,8 @@ static void Impl_HandleJoystickAxisEvent(SDL_JoyAxisEvent evt)
 	SDL_JoystickID joyid[2];
 
 	// Determine the Joystick IDs for each current open joystick
-	joyid[0] = SDL_JoystickInstanceID(JoyInfo.dev);
-	joyid[1] = SDL_JoystickInstanceID(JoyInfo2.dev);
+	joyid[0] = SDL_GetJoystickID(JoyInfo.dev);
+	joyid[1] = SDL_GetJoystickID(JoyInfo2.dev);
 
 	evt.axis++;
 	event.key = event.x = event.y = INT32_MAX;
@@ -1502,8 +1581,8 @@ static void Impl_HandleJoystickHatEvent(SDL_JoyHatEvent evt)
 	SDL_JoystickID joyid[2];
 
 	// Determine the Joystick IDs for each current open joystick
-	joyid[0] = SDL_JoystickInstanceID(JoyInfo.dev);
-	joyid[1] = SDL_JoystickInstanceID(JoyInfo2.dev);
+	joyid[0] = SDL_GetJoystickID(JoyInfo.dev);
+	joyid[1] = SDL_GetJoystickID(JoyInfo2.dev);
 
 	if (evt.hat >= JOYHATS)
 		return; // ignore hats with too high an index
@@ -1528,8 +1607,8 @@ static void Impl_HandleJoystickButtonEvent(SDL_JoyButtonEvent evt, Uint32 type)
 	SDL_JoystickID joyid[2];
 
 	// Determine the Joystick IDs for each current open joystick
-	joyid[0] = SDL_JoystickInstanceID(JoyInfo.dev);
-	joyid[1] = SDL_JoystickInstanceID(JoyInfo2.dev);
+	joyid[0] = SDL_GetJoystickID(JoyInfo.dev);
+	joyid[1] = SDL_GetJoystickID(JoyInfo2.dev);
 
 	if (evt.which == joyid[0])
 	{
@@ -1540,11 +1619,11 @@ static void Impl_HandleJoystickButtonEvent(SDL_JoyButtonEvent evt, Uint32 type)
 		event.key = KEY_2JOY1;
 	}
 	else return;
-	if (type == SDL_JOYBUTTONUP)
+	if (type == SDL_EVENT_JOYSTICK_BUTTON_UP)
 	{
 		event.type = ev_keyup;
 	}
-	else if (type == SDL_JOYBUTTONDOWN)
+	else if (type == SDL_EVENT_JOYSTICK_BUTTON_DOWN)
 	{
 		event.type = ev_keydown;
 	}
@@ -1556,34 +1635,14 @@ static void Impl_HandleJoystickButtonEvent(SDL_JoyButtonEvent evt, Uint32 type)
 	else return;
 
 	SDLJoyRemap(&event);
-	if (event.type != ev_console) D_PostEvent(&event);
+	if (event.type != ev_console) Impl_PostButtonEvent(&event, evt.timestamp);
 }
 
 
-
-#ifdef __ANDROID__
-static SDL_atomic_t android_tap_event;
-
-void I_QueueAndroidTouchTap(float x, float y)
-{
-	const int type = SDL_AtomicGet(&android_tap_event);
-	if (type <= 0)
-		return;
-
-	SDL_Event event = {0};
-	event.type = (Uint32)type;
-	event.tfinger.x = x;
-	event.tfinger.y = y;
-	SDL_PushEvent(&event);
-}
-#endif
 
 void I_GetEvent(void)
 {
 	SDL_Event evt;
-	// We only want the first motion event,
-	// otherwise we'll end up catching the warp back to center.
-	//int mouseMotionOnce = 0;
 
 	if (!graphics_started)
 	{
@@ -1591,66 +1650,82 @@ void I_GetEvent(void)
 	}
 
 	mousemovex = mousemovey = 0;
-#ifdef __ANDROID__
-	const Uint32 tapType = (Uint32)SDL_AtomicGet(&android_tap_event);
-#endif
 
 	while (SDL_PollEvent(&evt))
 	{
-#ifdef __ANDROID__
-		if (evt.type == tapType)
-		{
-			const float x = evt.tfinger.x, y = evt.tfinger.y;
-			if (menuactive && havefocus && x >= 0 && y >= 0 && x < 1 && y < 1)
-			{
-				const event_t tap = {.type = ev_touchtap,
-					.x = (INT32)(x * vid.width), .y = (INT32)(y * vid.height)};
-				D_PostEvent(&tap);
-			}
-			continue;
-		}
-#endif
 		switch (evt.type)
 		{
-			case SDL_WINDOWEVENT:
+			case SDL_EVENT_WINDOW_MOUSE_ENTER:
+			case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+			case SDL_EVENT_WINDOW_FOCUS_GAINED:
+			case SDL_EVENT_WINDOW_FOCUS_LOST:
+			case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+			case SDL_EVENT_WINDOW_MAXIMIZED:
+			case SDL_EVENT_WINDOW_MOVED:
 				Impl_HandleWindowEvent(evt.window);
 				break;
-			case SDL_KEYUP:
-			case SDL_KEYDOWN:
+#ifdef __ANDROID__
+			case SDL_EVENT_FINGER_DOWN:
+			case SDL_EVENT_FINGER_UP:
+			case SDL_EVENT_FINGER_MOTION:
+			case SDL_EVENT_FINGER_CANCELED:
+				Impl_HandleMenuTouch(evt.tfinger);
+				break;
+			case SDL_EVENT_USER:
+			{
+				const int action = evt.user.code;
+				const int control = action < 0 ? -action : action;
+				if (control > GC_NULL && control < NUM_GAMECONTROLS)
+				{
+					event_t button = {0};
+					button.type = action > 0 ? ev_keydown : ev_keyup;
+					button.key = KEY_TOUCH_FIRST + control;
+					Impl_PostButtonEvent(&button, evt.common.timestamp);
+				}
+				break;
+			}
+#endif
+			case SDL_EVENT_KEY_UP:
+			case SDL_EVENT_KEY_DOWN:
 				Impl_HandleKeyboardEvent(evt.key, evt.type);
 				break;
-			case SDL_TEXTINPUT:
+			case SDL_EVENT_TEXT_INPUT:
 				Impl_HandleTextEvent(evt.text);
 				break;
-			case SDL_MOUSEMOTION:
-				//if (!mouseMotionOnce)
+			case SDL_EVENT_MOUSE_MOTION:
 				Impl_HandleMouseMotionEvent(evt.motion);
-				//mouseMotionOnce = 1;
 				break;
-			case SDL_MOUSEBUTTONUP:
-			case SDL_MOUSEBUTTONDOWN:
+			case SDL_EVENT_MOUSE_BUTTON_UP:
+			case SDL_EVENT_MOUSE_BUTTON_DOWN:
 				Impl_HandleMouseButtonEvent(evt.button, evt.type);
 				break;
-			case SDL_MOUSEWHEEL:
+			case SDL_EVENT_MOUSE_WHEEL:
 				Impl_HandleMouseWheelEvent(evt.wheel);
 				break;
-			case SDL_JOYAXISMOTION:
+			case SDL_EVENT_JOYSTICK_AXIS_MOTION:
 				Impl_HandleJoystickAxisEvent(evt.jaxis);
 				break;
 #if 0
-			case SDL_JOYHATMOTION:
+			case SDL_EVENT_JOYSTICK_HAT_MOTION:
 				Impl_HandleJoystickHatEvent(evt.jhat)
 				break;
 #endif
-			case SDL_JOYBUTTONUP:
-			case SDL_JOYBUTTONDOWN:
+			case SDL_EVENT_JOYSTICK_BUTTON_UP:
+			case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
 				Impl_HandleJoystickButtonEvent(evt.jbutton, evt.type);
 				break;
-			case SDL_JOYDEVICEADDED:
+			case SDL_EVENT_JOYSTICK_ADDED:
 				{
-					SDL_Joystick *newjoy = SDL_JoystickOpen(evt.jdevice.which);
+					SDL_Joystick *newjoy = SDL_OpenJoystick(evt.jdevice.which);
+					const INT32 index = I_GetJoystickDeviceIndex(newjoy) + 1;
+					if (!index)
+					{
+						if (newjoy)
+							SDL_CloseJoystick(newjoy);
+						break;
+					}
 
-					CONS_Debug(DBG_GAMELOGIC, "Joystick device index %d added\n", evt.jdevice.which + 1);
+					CONS_Debug(DBG_GAMELOGIC, "Joystick device index %d added\n", index);
 
 					// Because SDL's device index is unstable, we're going to cheat here a bit:
 					// For the first joystick setting that is NOT active:
@@ -1658,10 +1733,10 @@ void I_GetEvent(void)
 					// 2. Set OTHERS' cv_usejoystickX.value to THEIR new device index, because it likely changed
 					//    * If device doesn't exist, switch cv_usejoystick back to default value (.string)
 					//      * BUT: If that default index is being occupied, use ANOTHER cv_usejoystick's default value!
-					if (newjoy && (!JoyInfo.dev || !SDL_JoystickGetAttached(JoyInfo.dev))
+					if (newjoy && (!JoyInfo.dev || !SDL_JoystickConnected(JoyInfo.dev))
 						&& JoyInfo2.dev != newjoy) // don't override a currently active device
 					{
-						cv_usejoystick.value = evt.jdevice.which + 1;
+						cv_usejoystick.value = index;
 
 						if (JoyInfo2.dev)
 							cv_usejoystick2.value = I_GetJoystickDeviceIndex(JoyInfo2.dev) + 1;
@@ -1674,10 +1749,10 @@ void I_GetEvent(void)
 						else // we tried...
 							cv_usejoystick2.value = 0;
 					}
-					else if (newjoy && (!JoyInfo2.dev || !SDL_JoystickGetAttached(JoyInfo2.dev))
+					else if (newjoy && (!JoyInfo2.dev || !SDL_JoystickConnected(JoyInfo2.dev))
 						&& JoyInfo.dev != newjoy) // don't override a currently active device
 					{
-						cv_usejoystick2.value = evt.jdevice.which + 1;
+						cv_usejoystick2.value = index;
 
 						if (JoyInfo.dev)
 							cv_usejoystick.value = I_GetJoystickDeviceIndex(JoyInfo.dev) + 1;
@@ -1718,18 +1793,17 @@ void I_GetEvent(void)
 					if (currentMenu == &OP_JoystickSetDef)
 						M_SetupJoystickMenu(0);
 
-					if (JoyInfo.dev != newjoy && JoyInfo2.dev != newjoy)
-						SDL_JoystickClose(newjoy);
+					SDL_CloseJoystick(newjoy);
 				}
 				break;
-			case SDL_JOYDEVICEREMOVED:
-				if (JoyInfo.dev && !SDL_JoystickGetAttached(JoyInfo.dev))
+			case SDL_EVENT_JOYSTICK_REMOVED:
+				if (JoyInfo.dev && !SDL_JoystickConnected(JoyInfo.dev))
 				{
 					CONS_Debug(DBG_GAMELOGIC, "Joystick1 removed, device index: %d\n", JoyInfo.oldjoy);
 					I_ShutdownJoystick();
 				}
 
-				if (JoyInfo2.dev && !SDL_JoystickGetAttached(JoyInfo2.dev))
+				if (JoyInfo2.dev && !SDL_JoystickConnected(JoyInfo2.dev))
 				{
 					CONS_Debug(DBG_GAMELOGIC, "Joystick2 removed, device index: %d\n", JoyInfo2.oldjoy);
 					I_ShutdownJoystick2();
@@ -1776,7 +1850,7 @@ void I_GetEvent(void)
 				if (currentMenu == &OP_JoystickSetDef)
 					M_SetupJoystickMenu(0);
 				break;
-			case SDL_QUIT:
+			case SDL_EVENT_QUIT:
 				LUA_HookBool(true, HOOK(GameQuit));
 				I_Quit();
 				break;
@@ -1804,21 +1878,8 @@ void I_GetEvent(void)
 
 void I_StartupMouse(void)
 {
-	static SDL_bool firsttimeonmouse = SDL_TRUE;
-
-	if (disable_mouse)
-		return;
-
-	if (!firsttimeonmouse)
-	{
-		HalfWarpMouse(realwidth, realheight); // warp to center
-	}
-	else
-		firsttimeonmouse = SDL_FALSE;
-	if (cv_usemouse.value && ShouldGrabMouse())
-		SDLdoGrabMouse();
-	else
-		SDLdoUngrabMouse();
+	if (!disable_mouse)
+		I_UpdateMouseGrab();
 }
 
 //
@@ -1836,7 +1897,7 @@ void I_OsPolling(void)
 		I_GetConsoleEvents();
 	if (SDL_WasInit(SDL_INIT_JOYSTICK) == SDL_INIT_JOYSTICK)
 	{
-		SDL_JoystickUpdate();
+		SDL_UpdateJoysticks();
 		I_GetJoystickEvents();
 		I_GetJoystick2Events();
 	}
@@ -1849,29 +1910,50 @@ void I_OsPolling(void)
 	/* Handle here so that our state is always synched with the system. */
 	shiftdown = ctrldown = altdown = 0;
 	capslock = false;
-	if (mod & KMOD_LSHIFT) shiftdown |= 1;
-	if (mod & KMOD_RSHIFT) shiftdown |= 2;
-	if (mod & KMOD_LCTRL)   ctrldown |= 1;
-	if (mod & KMOD_RCTRL)   ctrldown |= 2;
-	if (mod & KMOD_LALT)     altdown |= 1;
-	if (mod & KMOD_RALT)     altdown |= 2;
-	if (mod & KMOD_CAPS) capslock = true;
+	if (mod & SDL_KMOD_LSHIFT) shiftdown |= 1;
+	if (mod & SDL_KMOD_RSHIFT) shiftdown |= 2;
+	if (mod & SDL_KMOD_LCTRL)   ctrldown |= 1;
+	if (mod & SDL_KMOD_RCTRL)   ctrldown |= 2;
+	if (mod & SDL_KMOD_LALT)     altdown |= 1;
+	if (mod & SDL_KMOD_RALT)     altdown |= 2;
+	if (mod & SDL_KMOD_CAPS) capslock = true;
+}
+
+static void Impl_UploadSoftwareScreen(void)
+{
+	if (software_screen_palette)
+	{
+		if (SDL_UpdateTexture(texture, &src_rect, screens[0], (int)vid.rowbytes))
+			return;
+
+		last_software_texture = NULL;
+		Impl_DestroySoftwareScreenTexture();
+		Impl_CreateSoftwareRGBTexture();
+		if (!bufSurface)
+			Impl_VideoSetupSDLBuffer();
+		SDL_BlitSurface(bufSurface, &src_rect, vidSurface, &src_rect);
+	}
+	SDL_UpdateTexture(texture, &src_rect, vidSurface->pixels, vidSurface->pitch);
 }
 
 static void Impl_PresentSoftwareTexture(SDL_Texture *frame)
 {
 	int width, height;
-	if (SDL_GetRendererOutputSize(renderer, &width, &height) != 0 || width <= 0 || height <= 0)
+	if (!SDL_GetRenderOutputSize(renderer, &width, &height) || width <= 0 || height <= 0)
 		return;
 
 	SDL_RenderClear(renderer);
-#ifdef __ANDROID__
-	SDL_RenderCopy(renderer, frame, &src_rect, NULL);
-#else
 	SDL_Rect viewport;
 	I_GetGameViewport(width, height, &viewport);
-	SDL_RenderCopy(renderer, frame, &src_rect, &viewport);
+#ifndef __ANDROID__
+	const SDL_ScaleMode filter = VID_IsFractionalScale(vid.width, vid.height, viewport.w, viewport.h)
+		? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
+	SDL_ScaleMode current;
+	if (SDL_GetTextureScaleMode(frame, &current) && current != filter)
+		SDL_SetTextureScaleMode(frame, filter);
 #endif
+	const SDL_FRect destination = {viewport.x, viewport.y, viewport.w, viewport.h};
+	SDL_RenderTexture(renderer, frame, NULL, &destination);
 	SDL_RenderPresent(renderer);
 }
 
@@ -1886,15 +1968,13 @@ void I_UpdateNoBlit(void)
 	{
 #ifdef HWRENDER
 		if (rendermode == render_opengl)
-		{
 			OglSdlFinishUpdate(cv_vidwait.value);
-		}
 		else
 #endif
 		if (rendermode == render_soft && renderer && last_software_texture)
 			Impl_PresentSoftwareTexture(last_software_texture);
 	}
-	exposevideo = SDL_FALSE;
+	exposevideo = false;
 }
 
 // I_SkipFrame
@@ -1934,15 +2014,17 @@ static inline boolean I_SkipFrame(void)
 //
 
 
-void I_FinishUpdate(void)
+
+boolean I_FinishUpdate(void)
 {
+	boolean frame_presented = true;
 	if (rendermode == render_none)
-		return; //Alam: No software or OpenGl surface
+		return false; //Alam: No software or OpenGl surface
 
 	SCR_CalculateFPS();
 
 	if (I_SkipFrame())
-		return;
+		return false;
 
 	if (marathonmode)
 		SCR_DisplayMarathonInfo();
@@ -1964,22 +2046,21 @@ void I_FinishUpdate(void)
 		{
 			if (!software_color_texture)
 			{
-				software_color_texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
-					SDL_TEXTUREACCESS_STREAMING, vid.width, vid.height);
+				software_color_texture = Impl_CreateSoftwareTexture(SDL_PIXELFORMAT_RGBA32, vid.width, vid.height);
 				if (software_color_texture)
 					SDL_SetTextureBlendMode(software_color_texture, SDL_BLENDMODE_NONE);
 			}
-			if (!software_color_texture || SDL_UpdateTexture(software_color_texture, &src_rect,
-				colors, vid.width * (INT32)sizeof *colors) < 0)
+			if (!software_color_texture || !SDL_UpdateTexture(software_color_texture, &src_rect,
+				colors, vid.width * (INT32)sizeof *colors))
 				colors = NULL;
 		}
 
-		if (!bufSurface) //Double-Check
+		if (!bufSurface && !software_screen_palette)
 		{
 			Impl_VideoSetupSDLBuffer();
 		}
 
-		if (bufSurface && !colors)
+		if (bufSurface && !colors && !software_screen_palette)
 		{
 			SDL_BlitSurface(bufSurface, &src_rect, vidSurface, &src_rect);
 		}
@@ -1997,13 +2078,17 @@ void I_FinishUpdate(void)
 
 
 			if (!colors)
-				SDL_UpdateTexture(texture, &src_rect, vidSurface->pixels, vidSurface->pitch);
+				Impl_UploadSoftwareScreen();
 			last_software_texture = colors ? software_color_texture : texture;
 			Impl_PresentSoftwareTexture(last_software_texture);
 		}
 	}
 #ifdef HWRENDER
+#ifdef HAVE_NATIVE_VULKAN
+	else if (VID_IsHardwareRenderer(rendermode))
+#else
 	else if (rendermode == render_opengl)
+#endif
 	{
 		// Final postprocess step of palette rendering, after everything else has been drawn.
 		if (HWR_ShouldUsePaletteRendering())
@@ -2013,18 +2098,39 @@ void I_FinishUpdate(void)
 			HWD.pfnDrawScreenTexture(HWD_SCREENTEXTURE_GENERIC2, NULL, 0, true);
 			HWD.pfnUnSetShader();
 		}
-		OglSdlFinishUpdate(cv_vidwait.value);
+#ifdef HAVE_NATIVE_VULKAN
+		if (rendermode == render_vulkan)
+			frame_presented = VK_Present(cv_vidwait.value != 0);
+		else
+#endif
+			OglSdlFinishUpdate(cv_vidwait.value);
 	}
 #endif
 
-	if (window_needs_first_present && window)
+#ifdef HAVE_NATIVE_VULKAN
+	if (rendermode == render_vulkan && frame_presented && !vulkan_child_visible)
+	{
+		VK_WaitForPresentedFrame();
+		vulkan_child_visible = SetWindowPos(vulkan_child, NULL, 0, 0, 0, 0,
+			SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW) != 0;
+	}
+	else if (rendermode != render_vulkan && vulkan_child_visible)
+	{
+		SetWindowPos(vulkan_child, NULL, 0, 0, 0, 0,
+			SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW);
+		vulkan_child_visible = false;
+		VK_Park();
+	}
+#endif
+	if (window_needs_first_present && window && frame_presented)
 	{
 		SDL_ShowWindow(window);
 		SDL_RaiseWindow(window);
-		window_needs_first_present = SDL_FALSE;
+		window_needs_first_present = false;
 	}
 
-	exposevideo = SDL_FALSE;
+	exposevideo = false;
+	return frame_presented;
 }
 
 //
@@ -2032,6 +2138,14 @@ void I_FinishUpdate(void)
 //
 void I_UpdateNoVsync(void)
 {
+#ifdef HAVE_NATIVE_VULKAN
+	if (rendermode == render_vulkan)
+	{
+		// A temporary interval change would rebuild the presentation images twice.
+		I_FinishUpdate();
+		return;
+	}
+#endif
 	INT32 real_vidwait = cv_vidwait.value;
 	cv_vidwait.value = 0;
 	I_FinishUpdate();
@@ -2065,20 +2179,62 @@ void I_SetPalette(RGBA_t *palette)
 	}
 	//if (vidSurface) SDL_SetPaletteColors(vidSurface->format->palette, localPalette, 0, 256);
 	// Fury -- SDL2 vidSurface is a 32-bit surface buffer copied to the texture. It's not palletized, like bufSurface.
-	if (bufSurface) SDL_SetPaletteColors(bufSurface->format->palette, localPalette, 0, 256);
+	SDL_Palette *pal = bufSurface ? SDL_GetSurfacePalette(bufSurface) : NULL;
+	if (pal)
+		SDL_SetPaletteColors(pal, localPalette, 0, 256);
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+	if (software_screen_palette && !Impl_SetScreenTexturePalette(software_screen_palette))
+	{
+		last_software_texture = NULL;
+		Impl_DestroySoftwareScreenTexture();
+		Impl_CreateSoftwareRGBTexture();
+	}
+#endif
 }
+
+#ifdef __ANDROID__
+static void Impl_GetAndroidModeBounds(int *width, int *height)
+{
+	if (window && SDL_GetWindowSizeInPixels(window, width, height) && *width > 0 && *height > 0)
+		return;
+
+	const SDL_DisplayMode *display = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+	// Startup can run before Android delivers its landscape resize.
+	*width = display ? max(display->w, display->h) : BASEVIDWIDTH;
+	*height = display ? min(display->w, display->h) : BASEVIDHEIGHT;
+}
+
+static INT32 Impl_ClampAndroidMode(INT32 mode)
+{
+	int width, height;
+	Impl_GetAndroidModeBounds(&width, &height);
+	if (windowedModes[mode][0] <= width && windowedModes[mode][1] <= height)
+		return mode;
+
+	width = min(width, windowedModes[mode][0]);
+	height = min(height, windowedModes[mode][1]);
+	INT32 best = mode;
+	INT32 bestArea = 0;
+	for (INT32 i = 0; i < MAXWINMODES; i++)
+	{
+		const INT32 w = windowedModes[i][0], h = windowedModes[i][1];
+		if (w <= width && h <= height && w * h > bestArea)
+		{
+			best = i;
+			bestArea = w * h;
+		}
+	}
+	return best;
+}
+#endif
 
 // return number of fullscreen + X11 modes
 INT32 VID_NumModes(void)
 {
-#ifdef __ANDROID__
-	return numWindowedModes;
-#else
 	if (USE_FULLSCREEN && numVidModes != -1)
 		return numVidModes - firstEntry;
 	else
 		return MAXWINMODES;
-#endif
 }
 
 const char *VID_GetModeName(INT32 modeNum)
@@ -2101,8 +2257,15 @@ const char *VID_GetModeName(INT32 modeNum)
 	{
 		return fallback_resolution_name;
 	}
-		if (modeNum >= VID_NumWindowedModes())
-			return NULL;
+	if (modeNum < 0 || modeNum >= MAXWINMODES)
+		return NULL;
+#ifdef __ANDROID__
+	// Both renderers use a mode list that fits the device's drawable.
+	int width, height;
+	Impl_GetAndroidModeBounds(&width, &height);
+	if (windowedModes[modeNum][0] > width || windowedModes[modeNum][1] > height)
+		return NULL;
+#endif
 
 		sprintf(&vidModeName[modeNum][0], "%dx%d",
 			windowedModes[modeNum][0],
@@ -2114,11 +2277,15 @@ const char *VID_GetModeName(INT32 modeNum)
 INT32 VID_GetModeForSize(INT32 w, INT32 h)
 {
 	int i;
-	for (i = 0; i < VID_NumWindowedModes(); i++)
+	for (i = 0; i < MAXWINMODES; i++)
 	{
 		if (windowedModes[i][0] == w && windowedModes[i][1] == h)
 		{
+#ifdef __ANDROID__
+			return Impl_ClampAndroidMode(i);
+#else
 			return i;
+#endif
 		}
 	}
 	return -1;
@@ -2126,66 +2293,6 @@ INT32 VID_GetModeForSize(INT32 w, INT32 h)
 
 void VID_PrepareModeList(void)
 {
-#ifdef __ANDROID__
-	static INT32 allAndroidModes[MAXWINMODES][2];
-	static boolean savedAndroidModes;
-	static INT32 preparedWidth;
-	static INT32 preparedHeight;
-	INT32 surfaceWidth = 0;
-	INT32 surfaceHeight = 0;
-	INT32 readMode;
-	INT32 writeMode = 0;
-	INT32 currentMode = -1;
-
-	if (!savedAndroidModes)
-	{
-		memcpy(allAndroidModes, windowedModes, sizeof(allAndroidModes));
-		savedAndroidModes = true;
-	}
-
-	if (window)
-	{
-		SDL_GL_GetDrawableSize(window, &surfaceWidth, &surfaceHeight);
-		if (surfaceWidth <= 0 || surfaceHeight <= 0)
-			SDL_GetWindowSize(window, &surfaceWidth, &surfaceHeight);
-	}
-
-
-
-	if (surfaceWidth < surfaceHeight)
-	{
-		INT32 swap = surfaceWidth;
-		surfaceWidth = surfaceHeight;
-		surfaceHeight = swap;
-	}
-
-	if (surfaceWidth > 0 && surfaceHeight > 0
-	&& (surfaceWidth != preparedWidth || surfaceHeight != preparedHeight))
-	{
-		for (readMode = 0; readMode < MAXWINMODES; readMode++)
-		{
-			if (allAndroidModes[readMode][0] > surfaceWidth
-			|| allAndroidModes[readMode][1] > surfaceHeight)
-				continue;
-
-			windowedModes[writeMode][0] = allAndroidModes[readMode][0];
-			windowedModes[writeMode][1] = allAndroidModes[readMode][1];
-			if (vid.width == windowedModes[writeMode][0]
-			&& vid.height == windowedModes[writeMode][1])
-				currentMode = writeMode;
-			writeMode++;
-		}
-
-		if (writeMode > 0)
-		{
-			numWindowedModes = writeMode;
-			if (currentMode >= 0)
-				vid.modenum = currentMode;
-			preparedWidth = surfaceWidth;
-			preparedHeight = surfaceHeight;
-		}
-	}
-#endif
 	// Under SDL2, we just use the windowed modes list, and scale in windowed fullscreen.
 	allow_fullscreen = true;
 }
@@ -2194,7 +2301,7 @@ void VID_PrepareModeList(void)
 
 
 
-static void Impl_DestroySoftwareContext(boolean shutting_down)
+static void Impl_DestroySoftwareContext(void)
 {
 #ifdef HWRENDER
 	if (software_gl_presenter && window && sdlglcontext)
@@ -2202,31 +2309,12 @@ static void Impl_DestroySoftwareContext(boolean shutting_down)
 		if (SDL_GL_GetCurrentContext() != sdlglcontext)
 			SDL_GL_MakeCurrent(window, sdlglcontext);
 		if (SDL_GL_GetCurrentContext() == sdlglcontext)
-		{
-#ifdef __ANDROID__
-
-
-
-
-
-
-			if (shutting_down)
-#else
-			(void)shutting_down;
-#endif
 			OglSdlDestroySoftwarePresenter();
-		}
 	}
-	software_gl_presenter = SDL_FALSE;
-#else
-	(void)shutting_down;
+	software_gl_presenter = false;
 #endif
 
-	if (texture)
-	{
-		SDL_DestroyTexture(texture);
-		texture = NULL;
-	}
+	Impl_DestroySoftwareScreenTexture();
 	if (software_color_texture)
 		SDL_DestroyTexture(software_color_texture);
 	software_color_texture = last_software_texture = NULL;
@@ -2236,7 +2324,7 @@ static void Impl_DestroySoftwareContext(boolean shutting_down)
 
 
 #if SDL_VERSION_ATLEAST(2, 0, 10)
-		SDL_RenderFlush(renderer);
+		SDL_FlushRenderer(renderer);
 #endif
 		SDL_DestroyRenderer(renderer);
 		renderer = NULL;
@@ -2244,68 +2332,62 @@ static void Impl_DestroySoftwareContext(boolean shutting_down)
 
 	if (vidSurface)
 	{
-		SDL_FreeSurface(vidSurface);
+		SDL_DestroySurface(vidSurface);
 		vidSurface = NULL;
 	}
 
 	if (bufSurface)
 	{
-		SDL_FreeSurface(bufSurface);
+		SDL_DestroySurface(bufSurface);
 		bufSurface = NULL;
 	}
 }
 
-static SDL_bool Impl_CreateContext(void)
+#if defined(__ANDROID__) && defined(HWRENDER)
+static void Impl_SetFixedFunctionGLES(void)
+{
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 1);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+}
+#endif
+
+static bool Impl_CreateContext(void)
 {
 	// Renderer-specific stuff
 #ifdef HWRENDER
-#ifdef __ANDROID__
-
-
-
-
-
-	if (rendermode == render_soft && !sdlglcontext
-	&& vid.glstate != VID_GL_LIBRARY_ERROR)
-	{
-		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 1);
-		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
-		sdlglcontext = SDL_GL_CreateContext(window);
-		if (sdlglcontext && SDL_GL_MakeCurrent(window, sdlglcontext) == 0)
-		{
-			VID_StartupOpenGL();
-			if (vid.glstate == VID_GL_LIBRARY_LOADED)
-			{
-				OglSdlPrepareSoftwarePresenter();
-				software_gl_presenter = SDL_TRUE;
-				CONS_Printf("Software presentation: persistent Android GLES framebuffer upload\n");
-				return SDL_TRUE;
-			}
-		}
-
-		if (sdlglcontext)
-		{
-			SDL_GL_DeleteContext(sdlglcontext);
-			sdlglcontext = NULL;
-		}
-	}
+#ifdef HAVE_NATIVE_VULKAN
+	if (rendermode == render_vulkan)
+		return true;
 #endif
 	if ((rendermode == render_opengl)
 	&& (vid.glstate != VID_GL_LIBRARY_ERROR))
 	{
-		Impl_DestroySoftwareContext(false);
+		Impl_DestroySoftwareContext();
 
 		if (!sdlglcontext)
+		{
+#ifdef __ANDROID__
+			// SDL's GLES2 software presenter sets the window's context attributes.
+			// The hardware renderer needs the fixed-function OpenGL ES 1.1 API.
+			Impl_SetFixedFunctionGLES();
+#endif
 			sdlglcontext = SDL_GL_CreateContext(window);
+		}
 		if (sdlglcontext == NULL)
 		{
+#ifdef HAVE_NATIVE_VULKAN
+			Impl_DestroyVulkan();
+#endif
 			SDL_DestroyWindow(window);
 			window = NULL;
 			I_Error("Failed to create a GL context: %s\n", SDL_GetError());
 		}
-		if (SDL_GL_MakeCurrent(window, sdlglcontext) != 0)
+		if (!SDL_GL_MakeCurrent(window, sdlglcontext))
 			I_Error("Failed to activate the GL context: %s\n", SDL_GetError());
+#ifdef HAVE_NATIVE_VULKAN
+		OglSdlParkTextureCache(false);
+#endif
 		{
 			static INT32 reported_samples = -1;
 			static INT32 reported_depth = -1;
@@ -2332,7 +2414,6 @@ static SDL_bool Impl_CreateContext(void)
 #endif
 	if (rendermode == render_soft)
 	{
-		int flags = 0; // Use this to set SDL_RENDERER_* flags now
 #ifdef HWRENDER
 
 
@@ -2341,48 +2422,49 @@ static SDL_bool Impl_CreateContext(void)
 
 		if (sdlglcontext)
 		{
-			static SDL_bool reported_gl_software_presenter = SDL_FALSE;
+			static bool reported_gl_software_presenter = false;
 
 			if (SDL_GL_GetCurrentContext() != sdlglcontext
-			&& SDL_GL_MakeCurrent(window, sdlglcontext) != 0)
+			&& !SDL_GL_MakeCurrent(window, sdlglcontext))
 				I_Error("Failed to activate the GL software presenter: %s\n", SDL_GetError());
-			software_gl_presenter = SDL_TRUE;
+#ifdef HAVE_NATIVE_VULKAN
+			OglSdlParkTextureCache(false);
+#endif
+			software_gl_presenter = true;
 			if (!reported_gl_software_presenter)
 			{
 				CONS_Printf("Software presentation: OpenGL framebuffer upload\n");
-				reported_gl_software_presenter = SDL_TRUE;
+				reported_gl_software_presenter = true;
 			}
-			return SDL_TRUE;
+			return true;
 		}
 #endif
-		if (usesdl2soft)
-			flags |= SDL_RENDERER_SOFTWARE;
-		else if (cv_vidwait.value)
-		{
-#if SDL_VERSION_ATLEAST(2, 0, 18)
-			// If SDL is new enough, we can turn off vsync later.
-			flags |= SDL_RENDERER_PRESENTVSYNC;
-#else
-			// However, if it isn't, we should just silently turn vid_wait off
-			// This is because the renderer will be created before the config
-			// is read and vid_wait is set from the user's preferences, and thus
-			// vid_wait will have no effect.
-			CV_StealthSetValue(&cv_vidwait, 0);
-#endif
-		}
-
 		if (!renderer)
-			renderer = SDL_CreateRenderer(window, -1, flags);
+		{
+			const char *driver = usesdl2soft ? "software" : NULL;
+#if defined(_WIN32) && defined(HWRENDER)
+			// A Direct3D swap chain can leave its last frame covering this HWND
+			// after a switch to WGL. Use the same presentation API from startup.
+			if (!driver && vid.glstate != VID_GL_LIBRARY_ERROR
+				&& (SDL_GetWindowFlags(window) & SDL_WINDOW_OPENGL))
+				driver = "opengl,software";
+#endif
+			renderer = SDL_CreateRenderer(window, driver);
+		}
+#ifdef HAVE_NATIVE_VULKAN
+		else
+			VidWaitChanged();
+#endif
 		if (renderer == NULL)
 		{
 			CONS_Printf(M_GetText("Couldn't create rendering context: %s\n"), SDL_GetError());
-			return SDL_FALSE;
+			return false;
 		}
-#ifndef __ANDROID__
-		SDL_RenderSetLogicalSize(renderer, BASEVIDWIDTH, BASEVIDHEIGHT);
+#ifdef __ANDROID__
+		VidWaitChanged();
 #endif
 	}
-	return SDL_TRUE;
+	return true;
 }
 
 static INT32 Impl_GetStartupMSAA(void)
@@ -2402,6 +2484,140 @@ static INT32 Impl_GetStartupMSAA(void)
 
 	return 0;
 }
+
+#ifdef HAVE_NATIVE_VULKAN
+static LRESULT CALLBACK Impl_VulkanChildProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+	if (message == WM_ERASEBKGND)
+		return 1;
+	if (message == WM_NCHITTEST)
+		return HTTRANSPARENT;
+	return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+static boolean Impl_CreateVulkanChild(void)
+{
+	RECT client_rect;
+	if (!windows_game_window || !GetClientRect(windows_game_window, &client_rect))
+	{
+		SDL_SetError("Could not find the Windows game window");
+		return false;
+	}
+
+	const HINSTANCE module = GetModuleHandleW(NULL);
+	const WNDCLASSW surface_class = {
+		.lpfnWndProc = Impl_VulkanChildProc, .hInstance = module, .lpszClassName = L"SRB2VulkanSurface",
+	};
+	if (!RegisterClassW(&surface_class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+	{
+		SDL_SetError("Could not register the Vulkan surface window");
+		return false;
+	}
+
+	vulkan_child = CreateWindowExW(WS_EX_NOPARENTNOTIFY, surface_class.lpszClassName, L"",
+		WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS, 0, 0, max(1, client_rect.right), max(1, client_rect.bottom),
+		windows_game_window, NULL, module, NULL);
+	if (!vulkan_child)
+		SDL_SetError("Could not attach the Vulkan surface to the game window");
+	return vulkan_child != NULL;
+}
+
+static void Impl_DestroyVulkan(void)
+{
+	VK_Shutdown();
+	if (vulkan_child)
+		DestroyWindow(vulkan_child);
+	vulkan_child = NULL;
+	vulkan_child_visible = false;
+}
+
+static boolean Impl_PrepareVulkan(void)
+{
+	if (!vulkan_child && !Impl_CreateVulkanChild())
+		return false;
+	if (VK_Prepare(vulkan_child, window))
+		return true;
+	DestroyWindow(vulkan_child);
+	vulkan_child = NULL;
+	return false;
+}
+
+void VID_PreloadVulkan(void)
+{
+	if (dedicated || !graphics_started || !window || rendermode == render_vulkan
+		|| setrenderneeded == render_vulkan)
+		return;
+
+	const precise_t started = I_GetPreciseTime();
+	if (Impl_PrepareVulkan())
+		I_OutputMsg("Vulkan device prepared during startup in %.0f ms.\n",
+			(I_GetPreciseTime() - started) * (1000.0 / I_GetPrecisePrecision()));
+	else
+	{
+		I_OutputMsg("Vulkan startup preparation skipped. %s\n", SDL_GetError());
+		SDL_ClearError();
+	}
+}
+
+void VID_DeleteParkedGLTexture(GLMipmap_t *mipmap)
+{
+	if (parked_gl_driver.pfnDeleteTexture)
+		parked_gl_driver.pfnDeleteTexture(mipmap);
+}
+
+void VID_ClearParkedGLTextures(void)
+{
+	if (parked_gl_driver.pfnClearMipMapCache)
+		parked_gl_driver.pfnClearMipMapCache();
+}
+
+static void Impl_ParkRendererTextures(void)
+{
+	if (!HWD.pfnClearMipMapCache)
+		return;
+	if (!cv_glretaintextures.value)
+		HWR_ClearAllTextures();
+	else
+	{
+		HWR_ClearTextCache();
+		if (HWD.pfnGetTextureUsed && HWD.pfnGetTextureUsed() > PARKED_RENDERER_TEXTURE_LIMIT)
+			HWD.pfnClearMipMapCache();
+	}
+}
+
+static boolean Impl_SwitchToVulkan(void)
+{
+	if (!Impl_PrepareVulkan() || !VK_InitDrawingResources())
+	{
+		char error[256];
+		SDL_strlcpy(error, SDL_GetError(), sizeof error);
+		Impl_DestroyVulkan();
+		CONS_Alert(CONS_WARNING, "Vulkan is unavailable. %s\n", error);
+		return false;
+	}
+
+	if (rendermode == render_opengl)
+		HWR_ClearLightTables();
+	Impl_ParkRendererTextures();
+	if (rendermode != render_soft || !renderer)
+		Impl_DestroySoftwareContext();
+	parked_gl_driver = HWD;
+	OglSdlParkTextureCache(true);
+	if (sdlglcontext && SDL_GL_GetCurrentContext() == sdlglcontext)
+		SDL_GL_MakeCurrent(window, NULL);
+
+	rendermode = render_vulkan;
+	VK_BindDriver();
+	return true;
+}
+
+static void Impl_LeaveVulkan(void)
+{
+	HWR_ClearLightTables();
+	Impl_ParkRendererTextures();
+	HWD = parked_gl_driver;
+}
+#endif
 
 void VID_CheckGLLoaded(rendermode_t oldrender)
 {
@@ -2433,6 +2649,29 @@ boolean VID_CheckRenderer(void)
 	if (dedicated)
 		return false;
 
+#ifdef HAVE_NATIVE_VULKAN
+	const rendermode_t starting_renderer = rendermode;
+	if (setrenderneeded == render_vulkan)
+	{
+		if (rendermode != render_vulkan)
+		{
+			rendererchanged = Impl_SwitchToVulkan();
+			if (!rendererchanged && chosenrendermode == render_vulkan)
+				chosenrendermode = render_none;
+		}
+		setrenderneeded = 0;
+	}
+	else if (setrenderneeded && rendermode == render_vulkan)
+	{
+		if (setrenderneeded == render_opengl && vid.glstate == VID_GL_LIBRARY_ERROR)
+			setrenderneeded = 0;
+		else
+		{
+			Impl_LeaveVulkan();
+			oldrenderer = render_soft;
+		}
+	}
+#endif
 	if (setrenderneeded)
 	{
 #if defined(_WIN32) && !defined(DEDICATED)
@@ -2443,12 +2682,7 @@ boolean VID_CheckRenderer(void)
 
 
 		if (oldrenderer == render_soft && setrenderneeded == render_opengl)
-			Impl_DestroySoftwareContext(false);
-#ifdef __ANDROID__
-		else if (oldrenderer == render_opengl && setrenderneeded == render_soft
-		&& vid.glstate == VID_GL_LIBRARY_LOADED)
-			HWR_ClearAllTextures();
-#endif
+			Impl_DestroySoftwareContext();
 
 #endif
 
@@ -2469,11 +2703,14 @@ boolean VID_CheckRenderer(void)
 				// Loaded successfully!
 				if (vid.glstate == VID_GL_LIBRARY_LOADED)
 				{
-					Impl_DestroySoftwareContext(false);
+					Impl_DestroySoftwareContext();
 					if (!window || !(SDL_GetWindowFlags(window) & SDL_WINDOW_OPENGL))
 					{
 						if (window)
 						{
+#ifdef HAVE_NATIVE_VULKAN
+							Impl_DestroyVulkan();
+#endif
 							SDL_DestroyWindow(window);
 							window = NULL;
 						}
@@ -2497,7 +2734,15 @@ boolean VID_CheckRenderer(void)
 		setrenderneeded = 0;
 	}
 
-	SDLSetMode(vid.width, vid.height, USE_FULLSCREEN, (setmodeneeded ? SDL_TRUE : SDL_FALSE));
+#ifdef HAVE_NATIVE_VULKAN
+	rendererchanged = starting_renderer != rendermode;
+#endif
+	SDLSetMode(vid.width, vid.height, USE_FULLSCREEN, (setmodeneeded ? true : false));
+#ifdef HAVE_NATIVE_VULKAN
+	// Reflect the actual renderer after an unavailable driver or a successful switch.
+	if (cv_renderer.value != (INT32)rendermode && graphics_started && !con_startup)
+		CV_StealthSetValue(&cv_renderer, rendermode);
+#endif
 	VID_UpdateRefreshRate(false);
 	Impl_VideoSetupBuffer();
 
@@ -2505,14 +2750,14 @@ boolean VID_CheckRenderer(void)
 	{
 		if (bufSurface)
 		{
-			SDL_FreeSurface(bufSurface);
+			SDL_DestroySurface(bufSurface);
 			bufSurface = NULL;
 		}
 
 		SCR_SetDrawFuncs();
 	}
 #ifdef HWRENDER
-	else if (rendermode == render_opengl && rendererchanged)
+	else if (VID_IsHardwareRenderer(rendermode) && rendererchanged)
 	{
 		HWR_Switch();
 		V_SetPalette(0);
@@ -2530,38 +2775,43 @@ boolean VID_CheckRenderer(void)
 
 static void VID_UpdateRefreshRate(boolean report)
 {
-	SDL_DisplayMode mode;
-	int index;
-
 	if (!window || !SDL_WasInit(SDL_INIT_VIDEO))
 		return;
 
-	index = SDL_GetWindowDisplayIndex(window);
-	if (index < 0)
+	const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+	const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(display);
+	if (!mode || mode->refresh_rate <= 0)
+		mode = SDL_GetDesktopDisplayMode(display);
+	if (!mode || mode->refresh_rate <= 0)
 		return;
-	if ((SDL_GetCurrentDisplayMode(index, &mode) != 0 || mode.refresh_rate <= 0)
-		&& (SDL_GetDesktopDisplayMode(index, &mode) != 0 || mode.refresh_rate <= 0))
+	const UINT32 rate = (UINT32)(mode->refresh_rate + 0.5f);
+	if (rate == refresh_rate)
 		return;
-
-	if ((UINT32)mode.refresh_rate == refresh_rate)
-		return;
-
-	refresh_rate = (UINT32)mode.refresh_rate;
+	refresh_rate = rate;
 	if (report)
-		CONS_Printf("Display refresh rate: %u Hz\n", refresh_rate);
+		CONS_Printf("Display refresh rate: %u Hz\n", I_GetRefreshRate());
 }
 
 INT32 VID_SetMode(INT32 modeNum)
 {
-	SDLdoUngrabMouse();
+#ifdef HAVE_NATIVE_VULKAN
+	if (setrenderneeded != render_vulkan && (!setrenderneeded || rendermode != render_vulkan))
+#endif
+		SDLdoUngrabMouse();
 
 	vid.recalc = 1;
 	vid.bpp = 1;
 
+#ifdef __ANDROID__
+	if (modeNum < 0 || modeNum >= MAXWINMODES)
+		modeNum = VID_GetModeForSize(BASEVIDWIDTH, BASEVIDHEIGHT);
+	modeNum = Impl_ClampAndroidMode(modeNum);
+#else
 	if (modeNum < 0)
 		modeNum = 0;
-	if (modeNum >= VID_NumWindowedModes())
-		modeNum = VID_NumWindowedModes()-1;
+	if (modeNum >= MAXWINMODES)
+		modeNum = VID_GetModeForSize(BASEVIDWIDTH, BASEVIDHEIGHT);
+#endif
 
 	vid.width = windowedModes[modeNum][0];
 	vid.height = windowedModes[modeNum][1];
@@ -2572,12 +2822,12 @@ INT32 VID_SetMode(INT32 modeNum)
 	src_rect.h = vid.height;
 
 	VID_CheckRenderer();
-	return SDL_TRUE;
+	return true;
 }
 
-static SDL_bool Impl_CreateWindow(SDL_bool fullscreen)
+static bool Impl_CreateWindow(bool fullscreen)
 {
-	int flags = SDL_WINDOW_HIDDEN;
+	SDL_WindowFlags flags = SDL_WINDOW_HIDDEN;
 #ifndef __ANDROID__
 	flags |= SDL_WINDOW_RESIZABLE;
 #endif
@@ -2586,28 +2836,22 @@ static SDL_bool Impl_CreateWindow(SDL_bool fullscreen)
 #endif
 
 	if (rendermode == render_none) // dedicated
-		return SDL_TRUE; // Monster Iestyn -- not sure if it really matters what we return here tbh
+		return true; // Monster Iestyn -- not sure if it really matters what we return here tbh
 
 	if (window != NULL)
-		return SDL_FALSE;
+		return false;
 
 	if (fullscreen)
-		flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+		flags |= SDL_WINDOW_FULLSCREEN;
 
 #ifdef HWRENDER
 
 
 	flags |= SDL_WINDOW_OPENGL;
-
 #ifdef __ANDROID__
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 1);
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
-	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
-	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
-	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
-	SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
-#else
+	Impl_SetFixedFunctionGLES();
+#endif
+
 
 
 	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
@@ -2625,11 +2869,9 @@ static SDL_bool Impl_CreateWindow(SDL_bool fullscreen)
 		SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
 	}
 #endif
-#endif
 
 	// Create a window
-	window = SDL_CreateWindow("SRB2 "VERSIONSTRING, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-			realwidth, realheight, flags);
+	window = SDL_CreateWindow("SRB2 "VERSIONSTRING, realwidth, realheight, flags);
 
 #ifdef HWRENDER
 
@@ -2638,8 +2880,7 @@ static SDL_bool Impl_CreateWindow(SDL_bool fullscreen)
 	{
 		SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
 		SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
-		window = SDL_CreateWindow("SRB2 "VERSIONSTRING, SDL_WINDOWPOS_CENTERED,
-			SDL_WINDOWPOS_CENTERED, realwidth, realheight, flags);
+		window = SDL_CreateWindow("SRB2 "VERSIONSTRING, realwidth, realheight, flags);
 		if (window)
 			CONS_Alert(CONS_WARNING,
 				"The GPU/driver could not create %dx MSAA; continuing without edge antialiasing.\n",
@@ -2654,21 +2895,19 @@ static SDL_bool Impl_CreateWindow(SDL_bool fullscreen)
 	if (window == NULL && rendermode == render_soft)
 	{
 		flags &= ~SDL_WINDOW_OPENGL;
-		window = SDL_CreateWindow("SRB2 "VERSIONSTRING,
-			SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-			realwidth, realheight, flags);
+		window = SDL_CreateWindow("SRB2 "VERSIONSTRING, realwidth, realheight, flags);
 	}
 #endif
 
 	if (window == NULL)
 	{
 		CONS_Printf(M_GetText("Couldn't create window: %s\n"), SDL_GetError());
-		return SDL_FALSE;
+		return false;
 	}
 
 
 
-	window_needs_first_present = SDL_TRUE;
+	window_needs_first_present = true;
 
 #ifdef _WIN32
 	Impl_SubclassGameWindow();
@@ -2699,23 +2938,28 @@ static void Impl_VideoSetupSDLBuffer(void)
 {
 	if (bufSurface != NULL)
 	{
-		SDL_FreeSurface(bufSurface);
+		SDL_DestroySurface(bufSurface);
 		bufSurface = NULL;
 	}
 	// Set up the SDL palletized buffer (copied to vidbuffer before being rendered to texture)
 	if (vid.bpp == 1)
 	{
-		bufSurface = SDL_CreateRGBSurfaceFrom(screens[0],vid.width,vid.height,8,
-			(int)vid.rowbytes,0x00000000,0x00000000,0x00000000,0x00000000); // 256 mode
+		bufSurface = SDL_CreateSurfaceFrom(vid.width, vid.height, SDL_PIXELFORMAT_INDEX8,
+			screens[0], vid.rowbytes); // 256 mode
 	}
 	else if (vid.bpp == 2) // Fury -- don't think this is used at all anymore
 	{
-		bufSurface = SDL_CreateRGBSurfaceFrom(screens[0],vid.width,vid.height,15,
-			(int)vid.rowbytes,0x00007C00,0x000003E0,0x0000001F,0x00000000); // 555 mode
+		bufSurface = SDL_CreateSurfaceFrom(vid.width, vid.height, SDL_PIXELFORMAT_XRGB1555,
+			screens[0], vid.rowbytes); // 555 mode
 	}
 	if (bufSurface)
 	{
-		SDL_SetPaletteColors(bufSurface->format->palette, localPalette, 0, 256);
+		if (bufSurface->format == SDL_PIXELFORMAT_INDEX8)
+		{
+			SDL_Palette *pal = SDL_CreateSurfacePalette(bufSurface);
+			if (!pal || !SDL_SetPaletteColors(pal, localPalette, 0, 256))
+				I_Error("Could not initialize the software palette: %s", SDL_GetError());
+		}
 	}
 	else
 	{
@@ -2754,19 +2998,6 @@ static void Impl_VideoSetupBuffer(void)
 	}
 }
 
-
-
-
-
-void Impl_InitVideoSubSystem(void)
-{
-	if (SDL_WasInit(SDL_INIT_VIDEO) == SDL_INIT_VIDEO)
-		return;
-
-	if (SDL_InitSubSystem(SDL_INIT_VIDEO) < 0)
-		CONS_Printf(M_GetText("Couldn't initialize SDL's Video System: %s\n"), SDL_GetError());
-}
-
 void I_StartupGraphics(void)
 {
 	if (dedicated)
@@ -2779,9 +3010,6 @@ void I_StartupGraphics(void)
 
 	COM_AddCommand ("vid_nummodes", VID_Command_NumModes_f, COM_LUA);
 	COM_AddCommand ("vid_info", VID_Command_Info_f, COM_LUA);
-#ifdef __ANDROID__
-	COM_AddCommand ("androidinputreport", VID_Command_AndroidInputReport_f, COM_LOCAL);
-#endif
 	COM_AddCommand ("vid_modelist", VID_Command_ModeList_f, COM_LUA);
 	COM_AddCommand ("vid_mode", VID_Command_Mode_f, 0);
 	CV_RegisterVar (&cv_vidwait);
@@ -2792,20 +3020,22 @@ void I_StartupGraphics(void)
 	CV_RegisterVar (&cv_stretch);
 	CV_RegisterVar (&cv_alwaysgrabmouse);
 	disable_mouse = M_CheckParm("-nomouse");
+#ifdef __ANDROID__
+	// The touch overlay supplies finger events to the menu pointer directly.
+	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+#else
 	disable_fullscreen = M_CheckParm("-win") ? 1 : 0;
+#endif
 
 	keyboard_started = true;
 
 #if !defined(HAVE_TTF)
 	// Previously audio was init here for questionable reasons?
-	if (SDL_InitSubSystem(SDL_INIT_VIDEO) < 0)
+	if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
 	{
 		CONS_Printf(M_GetText("Couldn't initialize SDL's Video System: %s\n"), SDL_GetError());
 		return;
 	}
-#endif
-#ifdef __ANDROID__
-	SDL_AtomicSet(&android_tap_event, (int)SDL_RegisterEvents(1));
 #endif
 	{
 		const char *vd = SDL_GetCurrentVideoDriver();
@@ -2816,7 +3046,7 @@ void I_StartupGraphics(void)
 			strncasecmp(vd, "wii", 4) == 0 ||
 			strncasecmp(vd, "psl1ght", 8) == 0
 		))
-			framebuffer = SDL_TRUE;
+			framebuffer = true;
 	}
 
 	// Renderer choices
@@ -2842,6 +3072,10 @@ void I_StartupGraphics(void)
 		chosenrendermode = render_soft;
 
 #ifdef HWRENDER
+#ifdef HAVE_NATIVE_VULKAN
+	else if (M_CheckParm("-vulkan"))
+		chosenrendermode = render_vulkan;
+#endif
 	// Choose OpenGL renderer
 	else if (M_CheckParm("-opengl"))
 		chosenrendermode = render_opengl;
@@ -2855,7 +3089,7 @@ void I_StartupGraphics(void)
 	}
 #endif
 
-	if (chosenrendermode != render_none)
+	if (chosenrendermode != render_none && chosenrendermode != render_vulkan)
 		rendermode = chosenrendermode;
 
 	usesdl2soft = M_CheckParm("-softblit");
@@ -2894,18 +3128,6 @@ void I_StartupGraphics(void)
 
 	VID_SetMode(VID_GetModeForSize(BASEVIDWIDTH, BASEVIDHEIGHT));
 
-	if (M_CheckParm("-nomousegrab"))
-		mousegrabok = SDL_FALSE;
-#if 0 // defined (_DEBUG)
-	else
-	{
-		char videodriver[4] = {'S','D','L',0};
-		if (!M_CheckParm("-mousegrab") &&
-		    *strncpy(videodriver, SDL_GetCurrentVideoDriver(), 4) != '\0' &&
-		    strncasecmp("x11",videodriver,4) == 0)
-			mousegrabok = SDL_FALSE; //X11's XGrabPointer not good
-	}
-#endif
 	realwidth = (Uint16)vid.width;
 	realheight = (Uint16)vid.height;
 
@@ -2913,9 +3135,6 @@ void I_StartupGraphics(void)
 	SDLdoUngrabMouse();
 
 	SDL_RaiseWindow(window);
-
-	if (mousegrabok && !disable_mouse)
-		SDLdoGrabMouse();
 
 	graphics_started = true;
 }
@@ -2991,7 +3210,7 @@ void I_ShutdownGraphics(void)
 	windows_sizemove_window = NULL;
 	windows_sizemove_active = false;
 #endif
-	if (icoSurface) SDL_FreeSurface(icoSurface);
+	if (icoSurface) SDL_DestroySurface(icoSurface);
 	icoSurface = NULL;
 
 	I_OutputMsg("I_ShutdownGraphics(): ");
@@ -3005,7 +3224,7 @@ void I_ShutdownGraphics(void)
 	graphics_started = false;
 	I_OutputMsg("shut down\n");
 
-	Impl_DestroySoftwareContext(true);
+	Impl_DestroySoftwareContext();
 	if (vid.buffer)
 	{
 		free(vid.buffer);
@@ -3014,14 +3233,22 @@ void I_ShutdownGraphics(void)
 	}
 
 #ifdef HWRENDER
+#ifdef HAVE_NATIVE_VULKAN
+	Impl_DestroyVulkan();
+	if (sdlglcontext && window && SDL_GL_GetCurrentContext() != sdlglcontext)
+		SDL_GL_MakeCurrent(window, sdlglcontext);
+#endif
 	if (sdlglcontext)
 	{
 		if (window && SDL_GL_GetCurrentContext() == sdlglcontext)
 		{
+#ifdef HAVE_NATIVE_VULKAN
+			OglSdlParkTextureCache(false);
+#endif
 			OglSdlReleaseRenderTarget();
 			SDL_GL_MakeCurrent(window, NULL);
 		}
-		SDL_GL_DeleteContext(sdlglcontext);
+		SDL_GL_DestroyContext(sdlglcontext);
 		sdlglcontext = NULL;
 	}
 #endif
@@ -3031,27 +3258,47 @@ void I_ShutdownGraphics(void)
 		window = NULL;
 	}
 	SDL_QuitSubSystem(SDL_INIT_VIDEO);
-	framebuffer = SDL_FALSE;
+	framebuffer = false;
 }
 #endif
 
 void I_GetCursorPosition(INT32 *x, INT32 *y)
 {
-	SDL_GetMouseState(x, y);
+	float mouse_x, mouse_y;
+	SDL_GetMouseState(&mouse_x, &mouse_y);
+	if (x)
+		*x = (INT32)mouse_x;
+	if (y)
+		*y = (INT32)mouse_y;
 }
 
 UINT32 I_GetRefreshRate(void)
 {
+#ifdef __ANDROID__
+	const int display_rate = JNI_GetDisplayRefreshRate();
+	if (display_rate > 0)
+		return (UINT32)display_rate;
+#endif
 	return refresh_rate;
 }
 
 boolean I_VSyncProvidesPacing(void)
 {
 #ifdef HWRENDER
-	if (sdlglcontext != NULL && SDL_GL_GetCurrentContext() == sdlglcontext)
-		return SDL_GL_GetSwapInterval() != 0 || OglSdlCompositorProvidesPacing();
+#ifdef HAVE_NATIVE_VULKAN
+	if (rendermode == render_vulkan)
+		return VK_VSyncProvidesPacing();
 #endif
+	if (sdlglcontext != NULL && SDL_GL_GetCurrentContext() == sdlglcontext)
+		return OglSdlGetSwapInterval() != 0 || OglSdlCompositorProvidesPacing();
+#endif
+#ifdef __ANDROID__
+	INT32 interval = 0;
+	return renderer != NULL && rendermode == render_soft
+		&& SDL_GetRenderVSync(renderer, &interval) && interval != 0;
+#else
 	return renderer != NULL && rendermode == render_soft && cv_vidwait.value != 0;
+#endif
 }
 
 boolean I_CompositorProvidesPacing(void)

@@ -1,21 +1,26 @@
-Dylan's Optimized SRB2 Build V1.6.1 for Android
+Dylan's Optimized SRB2 Build V1.7.0 for Android
 
-Build with JDK 17 or newer, Android SDK Platform 36, Build Tools 35.0.0,
-and NDK 28.0.12433566 rc1. Set JAVA_HOME and ANDROID_HOME.
+Use JDK 17, Android SDK Platform 36, Build Tools 35.0.0 and NDK 28.0.13004108.
+Set JAVA_HOME and ANDROID_HOME to the installed tools.
 
-On Windows, run android/build-windows.ps1 -Variant GameFullRelease
--Architecture Arm64. Use -Architecture Legacy32 for the 32-bit APK.
+On Windows, build both full APKs into bin-android with the official SRB2 2.2.15
+game data from your existing installation.
 
-On Linux or macOS, enter android and run:
-  sh ./gradlew assembleGameFullRelease -PtargetAbi=arm64-v8a
-Use -PtargetAbi=armeabi-v7a for the 32-bit APK. Copy the resulting APK
-before switching architecture, as Gradle reuses the output directory.
+    & '.\Build Android.ps1' -Architecture All -GameDataDirectory 'C:\path\to\SRB2 v2.2'
 
-GameFull includes the SRB2 2.2.15 game data and Android artwork. The game
-can also be built with the GameNoAssets flavor using separate game data.
+You can also place srb2.pk3, zones.pk3, characters.pk3 and music.pk3 in
+android/app/src/main/assets and omit -GameDataDirectory. Use -Architecture
+Arm64 or Legacy32 to build one APK.
 
-Game files are stored in Android/media/org.srb2.optimized/SRB2 v2.2.
+Use android/build-windows.ps1 -Variant GameNoAssetsRelease for an APK which
+reads the game data from Android/media/org.srb2.optimized/SRB2 v2.2. For a
+Gradle build on Linux or macOS, unpack the included SDL libraries first.
 
-The build uses the standard local Android debug signing configuration.
-To replace an existing install in place, sign with the same certificate
-used by that install. Signing keys are supplied locally.
+    mkdir -p android/app/jni/SDL/core android/app/jni/SDL/mixer
+    unzip -o Dependencies/SDL3-3.4.22.aar -d android/app/jni/SDL/core
+    unzip -o Dependencies/SDL3_mixer-3.2.6.aar -d android/app/jni/SDL/mixer
+    cd android
+    bash ./gradlew assembleGameFullRelease -PtargetAbi=arm64-v8a
+
+Use -PtargetAbi=armeabi-v7a for the 32-bit APK. Gradle uses local Android debug
+signing. Updating an installed app requires the same signing certificate.

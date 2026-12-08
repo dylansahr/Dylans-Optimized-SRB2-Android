@@ -4,7 +4,6 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 import android.view.MotionEvent;
 import org.libsdl.app.SDLActivity;
 
@@ -14,6 +13,12 @@ public class Button {
     public float scaleX, scaleY, offsetX, offsetY, radius;
     public String name;
     public Integer bind;
+    String action;
+    String layoutId;
+    float layoutX = -1f;
+    float layoutY = -1f;
+    int sizePercent = 100;
+    private float layoutScale = 1f;
     public boolean inputDown;
     public int touchId = -1;
     public boolean visible = true;
@@ -50,13 +55,24 @@ public class Button {
     }
 
     public float[] getXYPosition(int width, int height) {
-        return new float[]{ (width * scaleX) + offsetX * geometryScale,
-                (height * scaleY) + offsetY * geometryScale };
+        float x = layoutX < 0 ? width * scaleX + offsetX * layoutScale : width * layoutX;
+        float y = layoutY < 0 ? height * scaleY + offsetY * layoutScale : height * layoutY;
+        if (layoutId != null) {
+            float halfWidth = Math.min(width / 2f, halfWidth(width));
+            float halfHeight = Math.min(height / 2f, halfHeight(height));
+            x = Math.max(halfWidth, Math.min(width - halfWidth, x));
+            y = Math.max(halfHeight, Math.min(height - halfHeight, y));
+        }
+        return new float[]{x, y};
     }
 
     public void setGeometryScale(float scale) {
-        geometryScale = scale;
+        layoutScale = scale;
+        geometryScale = scale * sizePercent / 100f;
     }
+
+    float halfWidth(int width) { return radius * geometryScale; }
+    float halfHeight(int height) { return radius * geometryScale; }
 
     public boolean isPointInside(float x, float y, int width, int height) {
         float[] pos = getXYPosition(width, height);
@@ -72,7 +88,9 @@ public class Button {
         this.touchId = activate ? id : -1;
 
         Integer keyCode = this.bind;
-        if (keyCode != null) {
+        if (action != null) {
+            org.stjr.srb2.SRB2Game.sendTouchAction(action, activate);
+        } else if (keyCode != null) {
             if (activate) {
                 SDLActivity.onNativeKeyDown(keyCode);
                 if (autoRepeat) {
@@ -92,7 +110,6 @@ public class Button {
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
             if (inside && !this.inputDown) {
                 press(true, id);
-                Log.i("TouchButton", "Pressed (HARD): " + id);
             }
         } else if (action == MotionEvent.ACTION_MOVE) {
             if (this.touchId == id && !inside && this.inputDown) {
@@ -102,12 +119,10 @@ public class Button {
             } else if (this.touchId == -1 && inside && !this.inputDown) {
 
                 press(true, id);
-                Log.i("TouchButton", "Pressed (SOFT): " + id);
             }
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_CANCEL) {
             if (this.touchId == id && this.inputDown) {
                 press(false, -1);
-                Log.i("TouchButton", "Released: " + id);
             }
         }
         return inside;

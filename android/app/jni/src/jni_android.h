@@ -27,9 +27,11 @@ void JNI_SetupActivity(void);
 void JNI_SetupDeviceInfo(void);
 void JNI_SetupABIList(void);
 void JNI_SetTouchVisible(boolean visible);
-void JNI_SetTouchButtonLook(boolean classic);
+void JNI_SetTouchButtonLook(boolean newLook);
 void JNI_SetTouchButtonSize(INT32 percent);
 boolean JNI_GetTouchVisible(void);
+const char *JNI_GetGameDirectory(void);
+void JNI_EditTouchLayout(void);
 void JNI_SetTouchLayout(const char *layoutName);
 const char *JNI_GetTouchLayout(void);
 
@@ -70,11 +72,12 @@ const char *JNI_GetWriteExternalStoragePermission(void);
 
 char *JNI_GetDeviceInfo(const char *info);
 void JNI_DisplayToast(const char *text);
-boolean JNI_OpenGameFolder(void);
 
 int JNI_GetGameWidth(void);
 int JNI_GetGameHeight(void);
 int JNI_GetGameDup(void);
+int JNI_GetDisplayRefreshRate(void);
+void JNI_SetFrameRateLimit(int limit);
 
 void JNI_UpdateBorder(const char *name, void *data, size_t size);
 int JNI_SetLetterboxBorder(const char *name);

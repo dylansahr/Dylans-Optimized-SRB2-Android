@@ -62,13 +62,13 @@ void P_RunCachedActions(void)
 	for (ac = actioncachehead.next; ac != &actioncachehead; ac = next)
 	{
 		if (ac->statenum >= S_NULL && ac->statenum < NUMSTATES
-			&& states[ac->statenum].action
+			&& states[ac->statenum].action.acp1
 			&& ac->mobj && !P_MobjWasRemoved(ac->mobj)) // just in case...
 		{
 			var1 = states[ac->statenum].var1;
 			var2 = states[ac->statenum].var2;
 			astate = &states[ac->statenum];
-			states[ac->statenum].action(ac->mobj);
+			states[ac->statenum].action.acp1(ac->mobj);
 		}
 		next = ac->next;
 		Z_Free(ac);
@@ -478,12 +478,12 @@ static boolean P_SetPlayerMobjState(mobj_t *mobj, statenum_t state)
 		// Modified handling.
 		// Call action functions when the state is set
 
-		if (st->action)
+		if (st->action.acp1)
 		{
 			var1 = st->var1;
 			var2 = st->var2;
 			astate = st;
-			st->action(mobj);
+			st->action.acp1(mobj);
 
 			// woah. a player was removed by an action.
 			// this sounds like a VERY BAD THING, but there's nothing we can do now...
@@ -620,12 +620,12 @@ boolean P_SetMobjState(mobj_t *mobj, statenum_t state)
 		// Modified handling.
 		// Call action functions when the state is set
 
-		if (st->action)
+		if (st->action.acp1)
 		{
 			var1 = st->var1;
 			var2 = st->var2;
 			astate = st;
-			st->action(mobj);
+			st->action.acp1(mobj);
 			if (P_MobjWasRemoved(mobj))
 				return false;
 		}
@@ -3518,7 +3518,7 @@ boolean P_CameraThinker(player_t *player, camera_t *thiscam, boolean resetcalled
 		if (!P_TryCameraMove(thiscam->x + thiscam->momx, thiscam->y + thiscam->momy, thiscam)) // Thanks for the greatly improved camera, Lach -- Sev
 		{ // Never fails for 2D mode.
 			mobj_t dummy;
-			dummy.thinker.function = (actionf_p1)P_MobjThinker;
+			dummy.thinker.function.acp1 = (actionf_p1)P_MobjThinker;
 			dummy.subsector = thiscam->subsector;
 			dummy.x = thiscam->x;
 			dummy.y = thiscam->y;
@@ -9886,13 +9886,13 @@ static void P_FiringThink(mobj_t *mobj)
 	if (mobj->health <= 0)
 		return;
 
-	if (mobj->state->action == (actionf_p1)A_Boss1Laser)
+	if (mobj->state->action.acp1 == (actionf_p1)A_Boss1Laser)
 	{
 		if (mobj->state->tics > 1)
 		{
 			var1 = mobj->state->var1;
 			var2 = mobj->state->var2 & 65535;
-			mobj->state->action(mobj);
+			mobj->state->action.acp1(mobj);
 		}
 	}
 	else if (leveltime & 1) // Fire mode
@@ -10142,38 +10142,6 @@ static boolean P_FuseThink(mobj_t *mobj)
 //
 // P_MobjThinker
 //
-static boolean P_DormantCustomScenery(const mobj_t *mobj)
-{
-	const sector_t *sector;
-
-
-
-
-
-
-	if (mobj->type < MT_FIRSTFREESLOT
-	|| !(mobj->flags & MF_SCENERY)
-	|| (mobj->flags & (MF_BOXICON|MF_SOLID|MF_SPECIAL|MF_SHOOTABLE|MF_ENEMY|MF_BOSS|MF_MISSILE|MF_PUSHABLE|MF_PAIN|MF_SPRING|MF_MONITOR|MF_FIRE))
-	|| (mobj->flags2 & MF2_SHIELD)
-	|| mobj->target || mobj->tracer || mobj->hnext || mobj->hprev || mobj->dontdrawforviewmobj
-	|| mobj->fuse || mobj->momx || mobj->momy || mobj->momz || mobj->pmomz
-	|| !mobj->state || mobj->tics != -1
-	|| mobj->scale != mobj->destscale
-	|| !(mobj->eflags & MFE_ONGROUND)
-	|| (mobj->eflags & (MFE_VERTICALFLIP|MFE_TOUCHWATER|MFE_UNDERWATER|MFE_GOOWATER|MFE_PUSHED|MFE_SPRUNG))
-	|| mobj->z != mobj->floorz
-	|| !mobj->subsector
-	|| LUA_HookMobjAvailable(mobj->type, MOBJ_HOOK(MobjThinker)))
-		return false;
-
-	sector = mobj->subsector->sector;
-	return sector
-		&& !(sector->flags & MSF_TRIGGERLINE_MOBJ)
-		&& !sector->ffloors
-		&& !sector->floordata
-		&& !sector->ceilingdata;
-}
-
 void P_MobjThinker(mobj_t *mobj)
 {
 	I_Assert(mobj != NULL);
@@ -10183,9 +10151,6 @@ void P_MobjThinker(mobj_t *mobj)
 		return;
 
 	if ((mobj->flags & MF_BOSS) && mobj->spawnpoint && (bossdisabled & (1<<mobj->spawnpoint->args[0])))
-		return;
-
-	if (P_DormantCustomScenery(mobj))
 		return;
 
 	// Remove dead target/tracer.
@@ -10487,28 +10452,6 @@ void P_PushableThinker(mobj_t *mobj)
 // Quick, optimized function for scenery
 void P_SceneryThinker(mobj_t *mobj)
 {
-	sector_t *sector = mobj->subsector ? mobj->subsector->sector : NULL;
-
-
-
-
-
-
-	if (!(mobj->flags & MF_BOXICON)
-	&& !mobj->momx && !mobj->momy && !mobj->momz
-	&& mobj->state && mobj->tics == -1
-	&& mobj->scale == mobj->destscale
-	&& (mobj->eflags & MFE_ONGROUND)
-	&& !(mobj->eflags & (MFE_TOUCHWATER|MFE_UNDERWATER|MFE_GOOWATER))
-	&& !(mobj->eflags & MFE_VERTICALFLIP)
-	&& mobj->z == mobj->floorz
-	&& sector && !sector->ffloors && !sector->floordata && !sector->ceilingdata)
-	{
-		mobj->pmomz = 0;
-		mobj->eflags &= ~MFE_JUSTHITFLOOR;
-		return;
-	}
-
 	if (mobj->flags & MF_BOXICON)
 	{
 		if (!(mobj->eflags & MFE_VERTICALFLIP))
@@ -10712,7 +10655,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type, ...)
 	}
 
 	// this is officially a mobj, declared as soon as possible.
-	mobj->thinker.function = (actionf_p1)P_MobjThinker;
+	mobj->thinker.function.acp1 = (actionf_p1)P_MobjThinker;
 	mobj->type = type;
 	mobj->info = info;
 	HG_RecordSpawn();
@@ -10899,7 +10842,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type, ...)
 					ball->threshold = ball->radius + mobj->radius + FixedMul(ball->info->painchance, ball->scale);
 
 					var1 = ball->state->var1, var2 = ball->state->var2;
-					ball->state->action(ball);
+					ball->state->action.acp1(ball);
 				}
 			}
 			break;
@@ -11121,7 +11064,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type, ...)
 	}
 
 	// Call action functions when the state is set
-	if (st->action && (mobj->flags & MF_RUNSPAWNFUNC))
+	if (st->action.acp1 && (mobj->flags & MF_RUNSPAWNFUNC))
 	{
 		if (levelloading)
 		{
@@ -11136,7 +11079,7 @@ mobj_t *P_SpawnMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype_t type, ...)
 			var1 = st->var1;
 			var2 = st->var2;
 			astate = st;
-			st->action(mobj);
+			st->action.acp1(mobj);
 			// DANGER! This can cause P_SpawnMobj to return NULL!
 			// Avoid using MF_RUNSPAWNFUNC on mobjs whose spawn state expects target or tracer to already be set!
 			if (P_MobjWasRemoved(mobj))
@@ -11185,7 +11128,7 @@ static precipmobj_t *P_SpawnPrecipMobj(fixed_t x, fixed_t y, fixed_t z, mobjtype
 	mobj->z = z;
 	mobj->momz = mobjinfo[type].speed;
 
-	mobj->thinker.function = (actionf_p1)P_NullPrecipThinker;
+	mobj->thinker.function.acp1 = (actionf_p1)P_NullPrecipThinker;
 	P_AddThinker(THINK_PRECIP, &mobj->thinker);
 
 	CalculatePrecipFloor(mobj);
@@ -11368,7 +11311,7 @@ void P_RemovePrecipMobj(precipmobj_t *mobj)
 void P_RemoveSavegameMobj(mobj_t *mobj)
 {
 	// unlink from sector and block lists
-	if (((thinker_t *)mobj)->function == (actionf_p1)P_NullPrecipThinker)
+	if (((thinker_t *)mobj)->function.acp1 == (actionf_p1)P_NullPrecipThinker)
 	{
 		P_UnsetPrecipThingPosition((precipmobj_t *)mobj);
 

@@ -15,10 +15,6 @@
 #ifndef __DOOMDEF__
 #define __DOOMDEF__
 
-#ifdef NEWSIGNALHANDLER
-#undef NEWSIGNALHANDLER
-#endif
-
 // Sound system select
 // This should actually be in the makefile,
 // but I can't stand that gibberish. D:
@@ -499,10 +495,6 @@ enum {
 #define DEFAULTDIR "srb2"
 #endif
 
-#if defined(__ANDROID__)
-#define SHAREDSTORAGEFOLDER ".Blastdroid"
-#endif
-
 #include "g_state.h"
 
 // commonly used routines - moved here for include convenience
@@ -711,9 +703,7 @@ extern int
 ///	    	This stops the game from storing backups of the states, sprites, and mobjinfo tables.
 ///	    	Though this info is compressed under normal circumstances, it's still a lot of extra
 ///	    	memory that never gets touched.
-#if !(defined (__EMSCRIPTEN__) && (__SIZEOF_SIZE_T__ == 4))
 #define ALLOW_RESETDATA
-#endif
 
 /// Experimental tweaks to analog mode. (Needs a lot of work before it's ready for primetime.)
 //#define REDSANALOG
@@ -741,7 +731,7 @@ extern int
 /// Maintain compatibility with older 2.2 demos
 #define OLD22DEMOCOMPAT
 
-#if defined (HAVE_CURL) && !(defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__))
+#ifdef HAVE_CURL
 #define MASTERSERVER
 #else
 #undef UPDATE_ALERT

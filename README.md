@@ -1,5 +1,7 @@
 # *SRB2 Android (Saxashitter, romoney5)*
 
+See [BUILDING-ANDROID.txt](BUILDING-ANDROID.txt) for the V1.7.0 build instructions.
+
 [Sonic Robo Blast 2](https://srb2.org/) is a 3D Sonic the Hedgehog fangame based on a modified version of [Doom Legacy](http://doomlegacy.sourceforge.net/).
 
 [SRB2 Android](https://github.com/Saxashitter/SRB2-Android-Port) is a unofficial remake of the port by Lactozilla, and also unofficially continued by bitten2up and StarManiaKG. It aims to offer a more PC-like experience while polishing up the rough edges of the port that came before.

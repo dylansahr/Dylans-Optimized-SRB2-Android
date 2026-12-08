@@ -19,8 +19,10 @@
 #ifndef __sdlmain__
 #define __sdlmain__
 
-extern SDL_bool consolevent;
-extern SDL_bool framebuffer;
+#include "../doomtype.h"
+
+extern boolean consolevent;
+extern boolean framebuffer;
 
 #include "../m_fixed.h"
 
@@ -33,8 +35,6 @@ extern SDL_bool framebuffer;
 
 // So m_menu knows whether to store cv_usejoystick value or string
 #define JOYSTICK_HOTPLUG
-
-void Impl_InitVideoSubSystem(void);
 
 /**	\brief	The JoyInfo_s struct
 

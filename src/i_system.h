@@ -44,10 +44,13 @@ size_t I_GetFreeMem(size_t *total);
 
 
 void I_ReportHitch(const char *operation, precise_t started, UINT32 threshold_ms);
-void I_SetCrashContext(const char *context);
 
 #if defined(_WIN32) && !defined(DEDICATED)
+
+void I_SetCrashContext(const char *context);
+
 void I_SetCrashPhase(const char *phase);
+
 void I_SetCrashAddonContext(const char *filename);
 
 void I_RecordDiagnosticHeartbeat(void);
@@ -60,11 +63,14 @@ void I_ReportFrameHitch(precise_t started, precise_t finished);
 
 void I_ReportRemoteExit(const char *playername, INT32 node, boolean timedout,
 	UINT32 ping_tics);
+#else
+#define I_SetCrashContext(context) ((void)0)
 #endif
 
 #ifdef HAVE_SDL
 
 boolean I_RestartForServer(const char *address);
+boolean I_RestartForPreset(const char *path);
 void I_WaitForRestart(void);
 #endif
 
@@ -349,9 +355,8 @@ const CPUInfoFlags *I_CPUInfo(void);
 */
 const char *I_LocateWad(void);
 
-#ifdef __ANDROID__
-const char *I_AppStorageLocation(void);
-const char *I_SharedStorageLocation(void);
+#if defined(_WIN32) && defined(HAVE_SDL)
+const char *I_OptimizedInstallDirectory(void);
 #endif
 
 /**	\brief First Joystick's events

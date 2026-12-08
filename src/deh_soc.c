@@ -2846,7 +2846,7 @@ void readframe(MYFILE *f, INT32 num)
 
 				for (z = 0; actionpointers[z].name; z++)
 				{
-					if (actionpointers[z].action == states[num].action)
+					if (actionpointers[z].action.acv == states[num].action.acv)
 						break;
 				}
 
@@ -2858,6 +2858,8 @@ void readframe(MYFILE *f, INT32 num)
 						if (fastcmp(actiontocompare, actionpointers[z].name))
 						{
 							states[num].action = actionpointers[z].action;
+							states[num].action.acv = actionpointers[z].action.acv; // assign
+							states[num].action.acp1 = actionpointers[z].action.acp1;
 							found = true;
 							break;
 						}

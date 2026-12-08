@@ -50,11 +50,10 @@
 # NOCURL=1 - Disable libcurl--HTTP capability.
 # NOGME=1 - Disable game music emu, retro VGM support.
 # NOOPENMPT=1 - Disable module (tracker) music support.
-# NOMIXER=1 - Disable SDL Mixer (audio playback).
-# NOMIXERX=1 - Forgo SDL Mixer X--revert to standard SDL
+# SDL3_MIDI=1 - Enable MIDI settings with a MIDI-enabled SDL3_mixer.
+# SDL_CFLAGS= / SDL_LDFLAGS= - Override SDL3 and SDL3_mixer flags.
 #              Mixer. Mixer X is the default for Windows
 #              builds.
-# HAVE_MIXERX=1 - Enable SDL Mixer X. Outside of Windows
 #                 builds, SDL Mixer X is not the default.
 # NOTHREADS=1 - Disable multithreading.
 #
@@ -91,8 +90,6 @@
 # ERRORMODE=1 - Treat most compiler warnings as errors.
 # NOCASTALIGNWARN=1 - ?
 # NOLDWARNING=1 - ?
-# NOSDLMAIN=1 - ?
-# SDLMAIN=1 - ?
 #
 # Library configuration flags:
 # Everything here is an override.
@@ -119,7 +116,7 @@
 
 clean_targets=cleandep clean distclean info
 
-.PHONY : $(clean_targets) all
+.PHONY : $(clean_targets) all linux-objects-only
 
 goals:=$(or $(MAKECMDGOALS),all)
 cleanonly:=$(filter $(clean_targets),$(goals))
@@ -220,6 +217,8 @@ dbg:=$(bin)/$(DBGNAME)
 build_done==== Build is done, look for \
            $(<F) at $(abspath $(<D)) ===
 
+linux-objects-only : $(objects)
+
 all : $(exe)
 	$(call Echo,$(build_done))
 
@@ -285,9 +284,9 @@ endif
 endif
 endif
 
-
-
-
+# Keep dependencies active after make restarts and in silent builds. Otherwise
+# a regenerated .d file drops header/included-drawer prerequisites from the next
+# pass, leaving old object code linked against newly compiled callers.
 ifndef cleanonly
 ifndef SILENT
 ifndef MAKE_RESTARTS
@@ -325,7 +324,7 @@ ifdef UPX
 endif
 
 # original executable with debugging symbols
-$(dbg) : $(objects) | $$(@D)/
+$(dbg) : $(objects) $(win_runtime_resource) | $$(@D)/
 	$(call Echo,Linking $(@F)...)
 	$(.)$(LD) -o $@ $^ $(libs)
 

@@ -159,16 +159,6 @@ const char *I_LocateWad(void)
 	return NULL;
 }
 
-const char *I_AppStorageLocation(void)
-{
-    return NULL;
-}
-
-const char *I_SharedStorageLocation(void)
-{
-    return NULL;
-}
-
 void I_GetJoystickEvents(void){}
 
 void I_GetJoystick2Events(void){}

@@ -31,7 +31,7 @@ versionsvn() {
 }
 
 versionfake() {
-	version "android-v5.150" "5f4ab217" "Dylan's Optimized SRB2 V5.150 Android.1";
+	version "master" "5f4ab217" "Exact-source-archive-for-installed-SRB2-revision-5f4ab217";
 }
 
 compversion() {

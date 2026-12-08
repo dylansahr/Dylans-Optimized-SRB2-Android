@@ -3,14 +3,11 @@ package org.stjr.srb2;
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLControllerManager;
 import org.stjr.srb2.touch.MasterControls;
+import org.stjr.srb2.touch.TouchLayoutEditor;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ActivityNotFoundException;
-import android.content.ClipData;
-import android.content.ClipboardManager;
 import android.content.DialogInterface;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -21,12 +18,13 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
-import android.provider.DocumentsContract;
 import android.util.Log;
 import android.util.LruCache;
+import android.view.Display;
 import android.view.MotionEvent;
 import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.WindowManager;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -34,6 +32,65 @@ import java.io.IOException;
 import java.io.InputStream;
 
 public class SRB2Game extends SDLActivity {
+	private boolean nativeShutdownPending;
+	private TouchLayoutEditor touchEditor;
+
+	@Override
+	protected String[] getLibraries() {
+		return new String[] {"SDL3", "SDL3_mixer", "main"};
+	}
+
+	public String getGameDirectory() {
+		File[] mediaDirs = getExternalMediaDirs();
+		if (mediaDirs != null && mediaDirs.length > 0 && mediaDirs[0] != null)
+			return new File(mediaDirs[0], "SRB2 v2.2").getAbsolutePath();
+		return null;
+	}
+
+	public void editTouchLayout() {
+		runOnUiThread(() -> {
+			if (touchEditor != null || mLayout == null || masterTouchClass == null) return;
+			masterTouchClass.suspendTouches();
+			touchEditor = new TouchLayoutEditor(this, masterTouchClass.getButtonSize(),
+				masterTouchClass.usesNewButtonLook(), () -> {
+				mLayout.removeView(touchEditor);
+				touchEditor = null;
+				masterTouchClass.reloadLayout();
+				masterTouchClass.setVisibility(android.view.View.VISIBLE);
+				SDLActivity.setWindowStyle(true);
+			});
+			masterTouchClass.setVisibility(android.view.View.INVISIBLE);
+			mLayout.addView(touchEditor, new android.widget.RelativeLayout.LayoutParams(-1, -1));
+			touchEditor.requestFocus();
+		});
+	}
+
+	@Override
+	public void onBackPressed() {
+		if (touchEditor != null) {
+			touchEditor.cancel();
+			return;
+		}
+		// Hardware/system Back still opens the menu if its gameplay button is hidden.
+		SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE);
+		SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE);
+	}
+
+	private static final java.util.Map<String, Integer> heldTouchActions = new java.util.HashMap<>();
+	private static native void nativeTouchAction(String action, boolean down);
+
+	public static void sendTouchAction(String action, boolean down) {
+		int oldCount = heldTouchActions.getOrDefault(action, 0);
+		if (down) {
+			heldTouchActions.put(action, oldCount + 1);
+			if (oldCount == 0) nativeTouchAction(action, true);
+		} else if (oldCount == 1) {
+			heldTouchActions.remove(action);
+			nativeTouchAction(action, false);
+		} else if (oldCount > 1) {
+			heldTouchActions.put(action, oldCount - 1);
+		}
+	}
 	@Override
 	protected String[] getArguments() {
 		String server = getIntent().getStringExtra(RestartActivity.SERVER);
@@ -49,7 +106,7 @@ public class SRB2Game extends SDLActivity {
 		final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
 		runOnUiThread(() -> {
 			try {
-				SDLActivity.mNativeShutdownPending = true;
+				nativeShutdownPending = true;
 				updateHandler.removeCallbacks(updateRunnable);
 				android.content.Intent restart = new android.content.Intent(this, RestartActivity.class);
 				restart.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -58,7 +115,7 @@ public class SRB2Game extends SDLActivity {
 				startActivity(restart);
 				started.set(true);
 			} catch (RuntimeException exception) {
-				SDLActivity.mNativeShutdownPending = false;
+				nativeShutdownPending = false;
 				updateHandler.post(updateRunnable);
 				Log.e("SRB2", "Unable to prepare clean restart", exception);
 			} finally { ready.countDown(); }
@@ -73,12 +130,11 @@ public class SRB2Game extends SDLActivity {
 
 	@Override
 	public boolean dispatchTouchEvent(MotionEvent event) {
-		if (SDLActivity.mNativeShutdownPending) return true;
+		if (nativeShutdownPending) return true;
 		if (onControllerPointer(event)) return true;
 		return super.dispatchTouchEvent(event);
 	}
 
-	@Override
 	public boolean onControllerPointer(MotionEvent event) {
 		InputDevice device = event.getDevice();
 		boolean pointer = event.isFromSource(InputDevice.SOURCE_MOUSE)
@@ -123,7 +179,12 @@ public class SRB2Game extends SDLActivity {
 
 	@Override
 	public boolean dispatchKeyEvent(KeyEvent event) {
-		if (SDLActivity.mNativeShutdownPending) return true;
+		if (nativeShutdownPending) return true;
+		if (touchEditor != null && (event.getKeyCode() == KeyEvent.KEYCODE_BACK
+				|| event.getKeyCode() == KeyEvent.KEYCODE_ESCAPE)) {
+			if (event.getAction() == KeyEvent.ACTION_UP) touchEditor.cancel();
+			return true;
+		}
 		if (masterTouchClass != null && event.getAction() == KeyEvent.ACTION_DOWN
 				&& SDLControllerManager.isDeviceSDLJoystick(event.getDeviceId())
 				&& (KeyEvent.isGamepadButton(event.getKeyCode())
@@ -140,7 +201,7 @@ public class SRB2Game extends SDLActivity {
 
 	@Override
 	public boolean dispatchGenericMotionEvent(MotionEvent event) {
-		if (SDLActivity.mNativeShutdownPending) return true;
+		if (nativeShutdownPending) return true;
 		if (onControllerPointer(event)) return true;
 		if (masterTouchClass != null && event.getActionMasked() == MotionEvent.ACTION_MOVE
 				&& event.isFromSource(InputDevice.SOURCE_JOYSTICK)
@@ -166,6 +227,8 @@ public class SRB2Game extends SDLActivity {
 	private static final long[] BUNDLED_DATA_SIZES = {
 			50115266L, 18503511L, 2044315L, 99639560L
 	};
+	private static final String BUNDLED_MODELS = "official-models-v2215.pk3";
+	private static final long BUNDLED_MODELS_SIZE = 4779377L;
 	private static final String MASTER_SERVER_CERTIFICATE = "hms-cert.pem";
 	private static final long MASTER_SERVER_CERTIFICATE_SIZE = 225619L;
 
@@ -179,16 +242,21 @@ public class SRB2Game extends SDLActivity {
 
 	private int lastLayoutWidth = 0;
 	private int lastLayoutHeight = 0;
+	private int displayRefreshRate;
+	private int refreshHintDisplay = Display.INVALID_DISPLAY;
+	private int refreshHintMode;
+	private int refreshHintCap;
 
 	private final Handler updateHandler = new Handler();
 
 	public static native int nativeGetGameWidth();
 	public static native int nativeGetGameHeight();
 	public static native int nativeGetGameDup();
+	private static native void nativeSetDisplayRefreshRate(int refreshRate);
+	private static native int nativeGetFrameRateLimit();
 
 	public static native boolean nativeOnTouchDown(int id, float x, float y);
 	public static native boolean nativeOnTouchUp(int id, float x, float y);
-	public static native void nativeOnTouchTap(float x, float y);
 
 	private static LruCache<String, Bitmap> borderCache;
 
@@ -270,6 +338,14 @@ public class SRB2Game extends SDLActivity {
 			int newHeight = nativeGetGameHeight();
 			int newDup = nativeGetGameDup();
 
+			Display display = mLayout != null ? mLayout.getDisplay() : null;
+			updateRefreshRateHint(display);
+			int refreshRate = display != null ? Math.round(display.getRefreshRate()) : 0;
+			if (refreshRate != displayRefreshRate) {
+				displayRefreshRate = refreshRate;
+				nativeSetDisplayRefreshRate(refreshRate);
+			}
+
 			int curLayoutW = mLayout != null ? mLayout.getWidth() : 0;
 			int curLayoutH = mLayout != null ? mLayout.getHeight() : 0;
 
@@ -290,6 +366,34 @@ public class SRB2Game extends SDLActivity {
 			updateHandler.postDelayed(this, 200);
 		}
 	};
+
+	private void updateRefreshRateHint(Display display) {
+		if (display == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+
+		Display.Mode current = display.getMode();
+		int cap = nativeGetFrameRateLimit();
+		int displayId = display.getDisplayId();
+		if (refreshHintDisplay == displayId && refreshHintMode == current.getModeId()
+				&& refreshHintCap == cap) return;
+		refreshHintDisplay = displayId;
+		refreshHintMode = current.getModeId();
+		refreshHintCap = cap;
+
+		// Android decides which rate it can grant under the user's display settings.
+		float preferredRate = 0;
+		for (Display.Mode mode : display.getSupportedModes()) {
+			if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+					&& mode.getPhysicalHeight() == current.getPhysicalHeight()
+					&& (cap <= 0 || Math.round(mode.getRefreshRate()) <= cap)) {
+				preferredRate = Math.max(preferredRate, mode.getRefreshRate());
+			}
+		}
+		WindowManager.LayoutParams params = getWindow().getAttributes();
+		if (params.preferredRefreshRate != preferredRate) {
+			params.preferredRefreshRate = preferredRate;
+			getWindow().setAttributes(params);
+		}
+	}
 
 	protected void onGameResolutionChanged(int width, int height, int dup) {
 		Log.d("SRB2", "Resolution changed: " + width + "x" + height + " (dup: " + dup + ")");
@@ -324,35 +428,30 @@ public class SRB2Game extends SDLActivity {
 		return false;
 	}
 
-	public void openGameFolder() {
-		runOnUiThread(() -> {
-			if (isFinishing() || isDestroyed()) return;
-			File folder = GameFolderProvider.getGameDirectory(this);
-			if (folder == null || !folder.isDirectory()) {
-				new AlertDialog.Builder(this).setTitle("SRB2 Folder")
-						.setMessage("The game folder is currently unavailable.")
-						.setPositiveButton("OK", null).show();
-				return;
-			}
+	private void installPrivateAsset(String asset, String filename, long size) throws IOException {
+		File destination = new File(getFilesDir(), filename);
+		if (destination.isFile() && destination.length() == size)
+			return;
 
-			Intent files = new Intent(Intent.ACTION_VIEW).setDataAndType(
-					GameFolderProvider.getRootUri(this), DocumentsContract.Root.MIME_TYPE_ITEM);
-			try {
-				startActivity(files);
-				return;
-			} catch (ActivityNotFoundException | SecurityException error) {
-				Log.w("SRB2", "Could not open the game folder in Files", error);
+		File temporary = File.createTempFile(filename, ".tmp", getFilesDir());
+		try {
+			long copied = 0;
+			byte[] buffer = new byte[64 * 1024];
+			try (InputStream input = getAssets().open(asset);
+				 FileOutputStream output = new FileOutputStream(temporary)) {
+				int count;
+				while ((count = input.read(buffer)) != -1) {
+					output.write(buffer, 0, count);
+					copied += count;
+				}
 			}
-
-			String path = folder.getAbsolutePath();
-			new AlertDialog.Builder(this).setTitle("SRB2 Folder")
-					.setMessage("In your file manager, open\n\n" + path)
-					.setNeutralButton("Copy Path", (dialog, which) -> {
-						ClipboardManager clipboard = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
-						if (clipboard != null) clipboard.setPrimaryClip(ClipData.newPlainText("SRB2 Folder", path));
-					})
-					.setPositiveButton("OK", null).show();
-		});
+			if (copied != size)
+				throw new IOException(filename + " has an unexpected size.");
+			if (!temporary.renameTo(destination))
+				throw new IOException("Could not install " + destination.getName());
+		} finally {
+			temporary.delete();
+		}
 	}
 
 	private boolean installBundledGameData() {
@@ -360,16 +459,11 @@ public class SRB2Game extends SDLActivity {
 			if (!hasBundledGameData())
 				return true;
 
-			File dataDir = GameFolderProvider.getGameDirectory(this);
+			File[] mediaDirs = getExternalMediaDirs();
+			File dataDir = (mediaDirs != null && mediaDirs.length > 0 && mediaDirs[0] != null)
+					? new File(mediaDirs[0], "SRB2 v2.2") : null;
 			if (dataDir == null)
 				throw new IOException("Android did not provide a public media directory.");
-			File parent = dataDir.getParentFile().getCanonicalFile();
-			File previousAppFolder = new File(parent, "Sonic Robo Blast 2");
-			if (!dataDir.exists() && previousAppFolder.isDirectory()
-					&& previousAppFolder.equals(previousAppFolder.getCanonicalFile())
-					&& !previousAppFolder.renameTo(dataDir))
-				throw new IOException("Could not move the previous app folder to " + dataDir.getAbsolutePath());
-
 			if (!dataDir.exists() && !dataDir.mkdirs())
 				throw new IOException("Could not create " + dataDir.getAbsolutePath());
 
@@ -408,31 +502,11 @@ public class SRB2Game extends SDLActivity {
 
 
 
-			File certificate = new File(getFilesDir(), MASTER_SERVER_CERTIFICATE);
-			if (!certificate.isFile() || certificate.length() != MASTER_SERVER_CERTIFICATE_SIZE) {
-				File temporary = new File(getFilesDir(), MASTER_SERVER_CERTIFICATE + ".tmp");
-				if (temporary.exists() && !temporary.delete())
-					throw new IOException("Could not replace " + temporary.getName());
-
-				long copied = 0;
-				byte[] buffer = new byte[64 * 1024];
-				try (InputStream input = getAssets().open("hms/cert");
-					 FileOutputStream output = new FileOutputStream(temporary)) {
-					int count;
-					while ((count = input.read(buffer)) != -1) {
-						output.write(buffer, 0, count);
-						copied += count;
-					}
-					output.flush();
-				}
-				if (copied != MASTER_SERVER_CERTIFICATE_SIZE) {
-					temporary.delete();
-					throw new IOException("The HTTPS trust bundle has an unexpected size.");
-				}
-				if (certificate.exists() && !certificate.delete())
-					throw new IOException("Could not update " + certificate.getName());
-				if (!temporary.renameTo(certificate))
-					throw new IOException("Could not install " + certificate.getName());
+			installPrivateAsset("hms/cert", MASTER_SERVER_CERTIFICATE, MASTER_SERVER_CERTIFICATE_SIZE);
+			try {
+				installPrivateAsset(BUNDLED_MODELS, BUNDLED_MODELS, BUNDLED_MODELS_SIZE);
+			} catch (IOException error) {
+				Log.w("SRB2", "Could not install the optional bundled 3D models", error);
 			}
 
 			if (!preferences.edit().putInt("version", BUNDLED_DATA_VERSION).commit())
@@ -463,7 +537,6 @@ public class SRB2Game extends SDLActivity {
 			return;
 		}
 
-		GameFolderProvider.notifyFolderReady(this);
 
 
 
@@ -480,6 +553,12 @@ public class SRB2Game extends SDLActivity {
 	}
 
 	@Override
+	protected void onPause() {
+		if (masterTouchClass != null) masterTouchClass.suspendTouches();
+		super.onPause();
+	}
+
+	@Override
 	protected void onDestroy() {
 		if (inputManager != null) inputManager.unregisterInputDeviceListener(controllerListener);
 		super.onDestroy();
@@ -490,7 +569,7 @@ public class SRB2Game extends SDLActivity {
 	protected void onResume() {
 		super.onResume();
 		SDLActivity.setWindowStyle(true);
-		if (masterTouchClass != null)
+		if (masterTouchClass != null && touchEditor == null)
 			masterTouchClass.setControlsVisible(true);
 	}
 }

@@ -11,7 +11,7 @@ public class Joystick extends Button {
 
     public Joystick(float sx, float sy, float ox, float oy, float r, float spacing,
                     Integer lb, Integer db, Integer ub, Integer rb) {
-        super(sx, sy, ox, oy, r, "Move", -1);
+        super(sx, sy, ox, oy, r, "Move", null);
         this.spacing = spacing;
         up    = new Button(sx, sy, ox, oy - spacing, r, "U", ub);
         down  = new Button(sx, sy, ox, oy + spacing, r, "D", db);
@@ -60,6 +60,12 @@ public class Joystick extends Button {
 
 
     @Override
+    float halfWidth(int width) { return (spacing + radius) * geometryScale; }
+
+    @Override
+    float halfHeight(int height) { return (spacing + radius) * geometryScale; }
+
+    @Override
     public boolean isPointInside(float x, float y, int w, int h) {
         float[] pos = getXYPosition(w, h);
         return Math.sqrt(Math.pow(x - pos[0], 2) + Math.pow(y - pos[1], 2)) <= (spacing + radius) * geometryScale;
@@ -81,7 +87,7 @@ public class Joystick extends Button {
     public boolean handleTouch(int action, float x, float y, int id, int w, int h) {
         boolean inside = isPointInside(x, y, w, h);
 
-        if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) && inside) {
+        if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) && inside && touchId == -1) {
             this.touchId = id;
             updateDirectionalInput(x, y, w, h, id);
         } else if (action == MotionEvent.ACTION_MOVE && touchId == id) {

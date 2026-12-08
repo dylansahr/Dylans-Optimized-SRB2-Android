@@ -9,23 +9,22 @@
 /// \file  i_threads.h
 /// \brief Multithreading abstraction
 
+#ifdef HAVE_THREADS
+
 #ifndef I_THREADS_H
 #define I_THREADS_H
-
-#include "doomtype.h"
 
 typedef void (*I_thread_fn)(void *userdata);
 
 typedef void * I_mutex;
 typedef void * I_cond;
 
-int       I_can_thread (void) FUNCWARNRV;
 void      I_start_threads (void);
 void      I_stop_threads  (void);
 
 void      I_release_thread_sync(void);
 
-int       I_spawn_thread (const char *name, I_thread_fn, void *userdata) FUNCWARNRV;
+void      I_spawn_thread (const char *name, I_thread_fn, void *userdata);
 
 /* check in your thread whether to return early */
 int       I_thread_is_stopped (void);
@@ -38,4 +37,13 @@ void      I_hold_cond       (I_cond *, I_mutex);
 void      I_wake_one_cond   (I_cond *);
 void      I_wake_all_cond   (I_cond *);
 
+#ifdef HAVE_SDL
+typedef void (*I_render_job_fn)(void *data, INT32 job);
+INT32 I_render_thread_count(void);
+
+// Called by the render thread. Returns after all jobs have finished.
+void I_run_render_jobs(I_render_job_fn draw, void *data, INT32 count);
+#endif
+
 #endif/*I_THREADS_H*/
+#endif/*HAVE_THREADS*/

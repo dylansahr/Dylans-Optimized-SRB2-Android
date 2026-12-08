@@ -4410,7 +4410,7 @@ typedef struct
 	spritenum_t sprite;
 	UINT32 frame; // we use the upper 16 bits for translucency and other shade effects
 	INT32 tics;
-	actionf_p1 action;
+	actionf_t action;
 	INT32 var1;
 	INT32 var2;
 	statenum_t nextstate;

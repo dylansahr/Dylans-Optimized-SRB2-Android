@@ -3,9 +3,9 @@
 #
 
 ifndef MINGW64
-EXENAME?=srb2src.exe
+EXENAME?=srb2win.exe
 else
-EXENAME?=srb2src64.exe
+EXENAME?=srb2win64.exe
 endif
 
 # disable dynamicbase if under msys2
@@ -16,6 +16,16 @@ endif
 sources+=win32/Srb2win.rc
 opts+=-DSTDC_HEADERS
 libs+=-ladvapi32 -lkernel32 -lmsvcrt -luser32 -lole32 -lmfuuid
+
+ifdef WIN_RUNTIME_DIR
+ifndef MINGW64
+$(error WIN_RUNTIME_DIR requires the 64-bit MinGW build)
+endif
+sources+=win32/runtime_repair.c
+opts+=-I$(WIN_RUNTIME_DIR)
+libs+=-L$(WIN_RUNTIME_DIR)
+win_runtime_resource:=$(WIN_RUNTIME_DIR)/windows-runtime.res
+endif
 
 ifndef DEDICATED
 ifndef DUMMY
@@ -64,22 +74,11 @@ LIBOPENMPT_opts:=-I$(lib)/inc
 LIBOPENMPT_libs:=-L$(lib)/lib/$(x86)/mingw -lopenmpt
 $(eval $(call _set,LIBOPENMPT))
 
-ifndef NOMIXERX
-HAVE_MIXERX=1
-lib:=../libs/SDLMixerX/$(mingw)
-else
-lib:=../libs/SDL2_mixer/$(mingw)
-endif
-
 ifdef SDL
-mixer_opts:=-I$(lib)/include/SDL2
-mixer_libs:=-L$(lib)/lib
-
-lib:=../libs/SDL2/$(mingw)
-SDL_opts:=-I$(lib)/include/SDL2\
-	$(mixer_opts) -Dmain=SDL_main
-SDL_libs:=-L$(lib)/lib $(mixer_libs)\
-	-lmingw32 -lSDL2main -lSDL2 -mwindows
+SDL3_PREFIX?=../libs/SDL3/$(mingw)
+SDL3_MIXER_PREFIX?=../libs/SDL3_mixer/$(mingw)
+SDL_opts:=-I$(SDL3_PREFIX)/include -I$(SDL3_MIXER_PREFIX)/include
+SDL_libs:=-L$(SDL3_MIXER_PREFIX)/lib -L$(SDL3_PREFIX)/lib -lSDL3_mixer -lSDL3 -mwindows
 $(eval $(call _set,SDL))
 endif
 

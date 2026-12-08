@@ -2,6 +2,7 @@ package org.stjr.srb2.touch;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.view.MotionEvent;
 
 public abstract class Layout {
     protected Button[] buttons;
@@ -23,13 +24,22 @@ public abstract class Layout {
 
     public boolean handleTouch(int action, float x, float y, int id, int w, int h) {
         if (buttons == null) return false;
-        boolean pressed = false;
-        for (Button b : buttons) {
-            if (b.handleTouch(action, x, y, id, w, h))
-                pressed = true;
+        if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_POINTER_DOWN) {
+            for (Button b : buttons) {
+                if (b.touchId == id) {
+                    b.handleTouch(action, x, y, id, w, h);
+                    if (b.touchId == id || action != MotionEvent.ACTION_MOVE) return true;
+                    break;
+                }
+            }
+            if (action != MotionEvent.ACTION_MOVE) return false;
         }
-
-        return pressed;
+        for (int i = buttons.length - 1; i >= 0; --i) {
+            Button button = buttons[i];
+            if (button.visible && button.touchId == -1
+                    && button.handleTouch(action, x, y, id, w, h)) return true;
+        }
+        return false;
     }
 
     public void releaseAll() {

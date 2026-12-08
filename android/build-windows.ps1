@@ -68,6 +68,18 @@ try {
         }
     }
 
+
+    foreach ($library in @(
+        @{ Archive = 'SDL3-3.4.22.aar'; Folder = 'core' },
+        @{ Archive = 'SDL3_mixer-3.2.6.aar'; Folder = 'mixer' }
+    )) {
+        $aar = Join-Path $buildRepositoryPath "Dependencies/$($library.Archive)"
+        $output = Join-Path $buildRepositoryPath "android/app/jni/SDL/$($library.Folder)"
+        New-Item -ItemType Directory -Path $output -Force | Out-Null
+        & tar.exe -xf $aar -C $output
+        if ($LASTEXITCODE -ne 0) { throw "Could not extract $($library.Archive)." }
+    }
+
     Push-Location (Join-Path $buildRepositoryPath 'android')
     try {
         & .\gradlew.bat "assemble$Variant" "-PtargetAbi=$targetAbi"

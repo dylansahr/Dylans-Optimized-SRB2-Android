@@ -49,10 +49,15 @@
 
 #define MAXHUDLINES 20
 
+#ifdef HAVE_THREADS
 I_mutex con_mutex;
 
 #  define Lock_state()    I_lock_mutex(&con_mutex)
 #  define Unlock_state() I_unlock_mutex(con_mutex)
+#else/*HAVE_THREADS*/
+#  define Lock_state()
+#  define Unlock_state()
+#endif/*HAVE_THREADS*/
 
 static boolean con_started = false; // console has been initialised
        boolean con_startup = false; // true at game startup
@@ -1286,7 +1291,7 @@ boolean CON_Responder(event_t *ev)
 		if (modeattacking || metalrecording || marathonmode)
 			return false;
 
-		if ((key == gamecontrol[GC_CONSOLE][0] || key == gamecontrol[GC_CONSOLE][1]) && !shiftdown)
+		if ((G_KeyTriggersControl(key, GC_CONSOLE)) && !shiftdown)
 		{
 			I_SetTextInputMode(con_destlines == 0); // inverse, since this is changed next tic.
 			consoletoggle = true;
@@ -1710,7 +1715,7 @@ static void CON_Print(char *text)
 	{
 		if (*msg == '\4')
 			color = *msg = 0x82;
-		S_StartSound(NULL, sfx_radio);
+		S_StartChatNotification();
 	}
 
 	Lock_state();
@@ -1825,6 +1830,15 @@ void CONS_Printf(const char *fmt, ...)
 	Lock_state();
 
 	refresh = con_refresh;
+	if (refresh)
+	{
+		// Group startup messages so each one does not wait for a separate display refresh.
+		static precise_t last_refresh;
+		const precise_t now = I_GetPreciseTime();
+		refresh = !last_refresh || now - last_refresh >= I_GetPrecisePrecision() / 10;
+		if (refresh)
+			last_refresh = now;
+	}
 
 	Unlock_state();
 
